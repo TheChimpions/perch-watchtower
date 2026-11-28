@@ -568,17 +568,21 @@ clear_after = 2
 severity = "notify"
 renotify_after = "30m"
 
-# How full the accounts index is. Its capacity is fixed when Firedancer starts,
-# so running out is fixed by a config change and a restart, which you want to
-# plan. Telegram from warn_percent, PagerDuty from page_percent.
+# How full the accounts index is. Its capacity is `max_accounts` under
+# [accounts] in Firedancer's config, fixed when Firedancer starts, and
+# Firedancer crashes if the chain outgrows it. Raising it is a config change
+# and a restart, which you want to plan. Telegram from warn_percent, PagerDuty
+# from page_percent. The bands are high and the reminder daily because the
+# index fills over weeks: mainnet was already at 95% of Firedancer's default in
+# November 2026.
 [checks.firedancer_accounts]
 enabled = true
-warn_percent = 90.0
-page_percent = 97.0
+warn_percent = 97.0
+page_percent = 99.0
 pending_for = "10m"
 clear_after = 2
 severity = "page"
-renotify_after = "30m"
+renotify_after = "24h"
 
 
 # --- Disk checks ---------------------------------------------------------------

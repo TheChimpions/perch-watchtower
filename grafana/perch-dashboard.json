@@ -4136,7 +4136,7 @@
     {
       "type": "timeseries",
       "title": "Accounts index used",
-      "description": "Share of the accounts index in use: accounts held against the number Firedancer has room for. Default limits: 90% notifies, 97% pages.",
+      "description": "Share of the accounts index in use: accounts held against the number Firedancer has room for. Default limits: 97% notifies, 99% pages.",
       "targets": [
         {
           "datasource": {
@@ -4182,11 +4182,11 @@
               },
               {
                 "color": "orange",
-                "value": 90
+                "value": 97
               },
               {
                 "color": "red",
-                "value": 97
+                "value": 99
               }
             ]
           },
@@ -4596,11 +4596,11 @@
                     },
                     {
                       "color": "orange",
-                      "value": 90
+                      "value": 97
                     },
                     {
                       "color": "red",
-                      "value": 97
+                      "value": 99
                     }
                   ]
                 }

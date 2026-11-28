@@ -3021,22 +3021,27 @@ mod tests {
             assert!(!detail.contains("snapin"), "{detail}");
         }
 
-        /// fox-main on 2026-11-25: 1,237,922,396 of 1,300,000,000.
+        /// fox-main on 2026-11-25: 1,237,922,396 of 1,300,000,000, 95.2% of
+        /// Firedancer's default and growing 0.06% a day. That is every stock
+        /// install on mainnet with the limit months away, so it is not yet a
+        /// warning; the first bands, 90% and 97%, reminded four boxes daily.
         #[test]
         fn the_accounts_index_has_two_bands_that_never_overlap() {
             let at = |used: u64| {
                 let out = run(Metrics { accounts_used: Some(used), ..healthy() });
                 unhealthy(&out).into_iter().map(str::to_string).collect::<Vec<_>>()
             };
-            assert!(at(1_100_000_000).is_empty());
-            assert_eq!(at(1_237_922_396), ["firedancer_accounts_warn:hw"]);
-            assert_eq!(at(1_270_000_000), ["firedancer_accounts_critical:hw"]);
+            assert!(at(1_237_922_396).is_empty());
+            assert_eq!(at(1_270_000_000), ["firedancer_accounts_warn:hw"]);
+            assert_eq!(at(1_290_000_000), ["firedancer_accounts_critical:hw"]);
 
-            let out = run(Metrics { accounts_used: Some(1_237_922_396), ..healthy() });
+            let out = run(Metrics { accounts_used: Some(1_270_000_000), ..healthy() });
             let o = get(&out, "firedancer_accounts_warn:hw");
             assert_eq!(o.cfg.severity, Severity::Notify);
+            // It fills over weeks: one reminder a day.
+            assert_eq!(o.cfg.renotify_after, Duration::from_secs(24 * 3600));
             let detail = o.verdict.detail().unwrap();
-            assert!(detail.contains("95.2%") && detail.contains("1237922396 of 1300000000"), "{detail}");
+            assert!(detail.contains("97.7%") && detail.contains("1270000000 of 1300000000"), "{detail}");
             assert_eq!(get(&out, "firedancer_accounts_critical:hw").cfg.severity, Severity::Page);
         }
 

@@ -171,7 +171,7 @@ and keep the port firewalled from the internet as you would node_exporter's.
 | `firedancer_replay` | it reports replay as behind |
 | `firedancer_turbine` | it reports turbine as stalled |
 | `firedancer_tile` | a tile marked running has stopped heartbeating |
-| `firedancer_accounts` | the accounts index is over 90% (Telegram) or 97% (page) of its capacity |
+| `firedancer_accounts` | the accounts index is over 97% (Telegram) or 99% (page) of its capacity |
 
 "The machine is up" means perch runs on it, or its node_exporter answered in
 the same cycle. A perch that only cannot reach the port from elsewhere reads

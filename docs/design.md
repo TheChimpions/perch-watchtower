@@ -261,7 +261,12 @@ work instead:
 
 The accounts index is the one capacity here that a disk check cannot see: it is
 sized when Firedancer starts, so it fills up inside a file with plenty of room
-left. It gets the same two bands as inodes, at 90% and 97%.
+left. The limit is `max_accounts` under `[accounts]` in Firedancer's config,
+and Firedancer crashes if the chain outgrows it. It gets two bands like inodes,
+but higher, at 97% and 99%: mainnet already filled 95% of Firedancer's default
+of 1.3 billion in November 2026 and grew about 0.06% a day, so lower bands
+would warn on every stock install while the limit was still months away. For
+the same reason the reminder is daily, not every 30 minutes.
 
 With `validator` set on the host, whatever Firedancer reports explains the
 delinquency it causes, widest cause first: turbine stalled explains replay

@@ -1143,11 +1143,18 @@ fn default_firedancer_tile() -> FiredancerTileCheckConfig {
 }
 fn default_firedancer_accounts() -> FiredancerAccountsCheckConfig {
     FiredancerAccountsCheckConfig {
-        // The index is sized at startup (`accdb_account_capacity`) and grows
-        // with the chain, not by the minute.
-        base: CheckConfig::new(d(10 * 60), Severity::Page),
-        warn_percent: 90.0,
-        page_percent: 97.0,
+        // The index is sized at startup (`[accounts] max_accounts`) and grows
+        // with the chain: about 0.06% a day on mainnet in November 2026, when
+        // Firedancer's default of 1.3 billion was already 95% used. So the
+        // bands sit high, or every stock install would warn from day one:
+        // 97% leaves about seven weeks at that rate and 99% about two, and
+        // the fix is a planned restart, which a daily reminder is enough for.
+        base: CheckConfig {
+            renotify_after: d(24 * 60 * 60),
+            ..CheckConfig::new(d(10 * 60), Severity::Page)
+        },
+        warn_percent: 97.0,
+        page_percent: 99.0,
     }
 }
 

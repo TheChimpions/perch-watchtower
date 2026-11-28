@@ -1,15 +1,10 @@
 # Security
 
-perch runs next to validators, so the useful question is not "is it secure" but
-"what could it do if it were compromised". This document answers that
-precisely: what perch can reach, what it cannot, which of those are promises
-about the source and which are enforced by the kernel, and how to check each
-one on your own machine.
+perch runs next to validators, so the useful question is not "is it secure" but "what could it do if it were compromised". This document answers that precisely: what perch can reach, what it cannot, which of those are promises about the source and which are enforced by the kernel, and how to check each one on your own machine.
 
 ## Reporting a vulnerability
 
-Use **Report a vulnerability** on the repository's Security tab (GitHub private
-vulnerability reporting). Please do not open a public issue.
+Use **Report a vulnerability** on the repository's Security tab (GitHub private vulnerability reporting). Please do not open a public issue.
 
 ## The short version
 
@@ -24,8 +19,7 @@ vulnerability reporting). Please do not open a public issue.
 | Phones home | **No.** No telemetry, no update check, no crash reporting. |
 | Can reach the internet | **Yes.** It has to: RPC endpoints and alert channels are arbitrary URLs. |
 
-`systemd-analyze security perch` rates the shipped unit **1.2** on a scale where
-10 is unconfined (measured on Ubuntu 24.04).
+`systemd-analyze security perch` rates the shipped unit **1.2** on a scale where 10 is unconfined (measured on Ubuntu 24.04).
 
 ## What perch sends, and to whom
 
@@ -43,20 +37,9 @@ Every outbound connection perch makes, and nothing else:
 | `api.solana.org` | hourly, if the cluster is pinned to mainnet-beta or testnet | `?cluster=<name>`, to fetch the delegation program's minimum version. Turn it off with `[checks.sfdp_version] enabled = false`. |
 | `ubuntu.com` | hourly, only while a `[[hosts]]` entry is an Ubuntu box and an advisory has `tracker = "ubuntu"` (the built-in ones do) | `GET /security/cves/<CVE id>.json`, to learn which kernel package carries the fix. The request names the CVE and nothing about your hosts. Turn it off with `[checks.host_advisory] builtin = false`, or `enabled = false`. |
 
-**What alerts contain.** Telegram and PagerDuty are third parties, so it is
-worth knowing what reaches them: validator labels and pubkeys, slot numbers,
-balances, peer and host names, and error descriptions. Error text has request
-URLs scrubbed to scheme, host and port first, because providers put API keys in
-the query (`?api-key=`) or path, and Telegram puts its bot token in the path.
-With `[diagnose]` on, alerts include *counts* of matched validator-log lines,
-never the lines themselves: validator logs carry credentials (metrics URLs with
-passwords in them).
+**What alerts contain.** Telegram and PagerDuty are third parties, so it is worth knowing what reaches them: validator labels and pubkeys, slot numbers, balances, peer and host names, and error descriptions. Error text has request URLs scrubbed to scheme, host and port first, because providers put API keys in the query (`?api-key=`) or path, and Telegram puts its bot token in the path. With `[diagnose]` on, alerts include *counts* of matched validator-log lines, never the lines themselves: validator logs carry credentials (metrics URLs with passwords in them).
 
-**Secrets in logs.** Secrets are never logged. When an `env:` reference cannot
-be resolved the log names the variable, not its value. Request URLs in errors
-are scrubbed as described above; there is a test that sends requests carrying
-query-string, path and userinfo secrets and asserts none of them reach the
-error text.
+**Secrets in logs.** Secrets are never logged. When an `env:` reference cannot be resolved the log names the variable, not its value. Request URLs in errors are scrubbed as described above; there is a test that sends requests carrying query-string, path and userinfo secrets and asserts none of them reach the error text.
 
 ## What perch listens on
 
@@ -65,16 +48,7 @@ One TCP listener, `[metrics] listen`, default **`127.0.0.1:9469`**:
 - `GET /metrics`: Prometheus text.
 - `GET /`: the same state as a small HTML page.
 
-It has no authentication, accepts no input beyond the request path, and has no
-endpoint that changes anything. A connection that sends nothing is dropped
-after five seconds. In the other direction, a response body from an endpoint,
-host or peer is refused past a fixed size (64 MiB for RPC, 8 MiB for a
-scrape) rather than buffered, so a hostile endpoint cannot push perch into its
-memory cap. It does reveal things: validator pubkeys,
-balances, endpoint *names* (never URLs), peer names, software versions, and
-whether a maintenance window is active. **Keep it on localhost or a private
-interface.** For a hub to reach it, use a private network (WireGuard,
-Tailscale) or an SSH tunnel, never `0.0.0.0` on a public address.
+It has no authentication, accepts no input beyond the request path, and has no endpoint that changes anything. A connection that sends nothing is dropped after five seconds. In the other direction, a response body from an endpoint, host or peer is refused past a fixed size (64 MiB for RPC, 8 MiB for a scrape) rather than buffered, so a hostile endpoint cannot push perch into its memory cap. It does reveal things: validator pubkeys, balances, endpoint *names* (never URLs), peer names, software versions, and whether a maintenance window is active. **Keep it on localhost or a private interface.** For a hub to reach it, use a private network (WireGuard, Tailscale) or an SSH tunnel, never `0.0.0.0` on a public address.
 
 ## What perch can read and write
 
@@ -92,12 +66,7 @@ Tailscale) or an SSH tunnel, never `0.0.0.0` on a public address.
 | `/home`, `/root`, `/run/user` | **none** | Hidden by `ProtectHome=true`. |
 | Every other path | read-only, subject to normal file permissions | `ProtectSystem=strict`. |
 
-That last row matters for keypairs. `ProtectSystem=strict` makes the rest of
-the system read-only, not invisible, so a keypair kept *outside* `/home` is
-protected by its file permissions. `solana-keygen` writes keypairs as 0600, and
-the `perch` user cannot read a 0600 file owned by `sol`. Check that this holds
-for yours (see below), and if a keypair is world-readable, fix the file. If you
-want a second layer anyway, a drop-in can hide the directory outright:
+That last row matters for keypairs. `ProtectSystem=strict` makes the rest of the system read-only, not invisible, so a keypair kept *outside* `/home` is protected by its file permissions. `solana-keygen` writes keypairs as 0600, and the `perch` user cannot read a 0600 file owned by `sol`. Check that this holds for yours (see below), and if a keypair is world-readable, fix the file. If you want a second layer anyway, a drop-in can hide the directory outright:
 
 ```ini
 # /etc/systemd/system/perch.service.d/keys.conf
@@ -107,8 +76,7 @@ InaccessiblePaths=/mnt/ledger/keys
 
 ## What the sandbox enforces
 
-These are directives in [`perch.service`](perch.service). Each is enforced by
-the kernel, not by perch's own code:
+These are directives in [`perch.service`](perch.service). Each is enforced by the kernel, not by perch's own code:
 
 | Directive | Effect |
 |---|---|
@@ -129,30 +97,18 @@ the kernel, not by perch's own code:
 
 ### What it does not restrict, and why
 
-- **Outbound network.** RPC endpoints, alert channels and heartbeat services
-  are arbitrary URLs, so there is no fixed list to allow. A compromised perch
-  could send what it can read to anywhere on the internet. In practice that is
-  its config and the secrets passed to it: the PagerDuty integration key, the
-  Telegram bot token and any RPC API keys. **Give perch its own Telegram bot
-  and its own PagerDuty integration**, so that a leak can be revoked without
-  touching anything else. If your endpoints are fixed, you can add
-  `IPAddressAllow=`/`IPAddressDeny=` in a drop-in.
+- **Outbound network.** RPC endpoints, alert channels and heartbeat services are arbitrary URLs, so there is no fixed list to allow. A compromised perch could send what it can read to anywhere on the internet. In practice that is its config and the secrets passed to it: the PagerDuty integration key, the Telegram bot token and any RPC API keys. **Give perch its own Telegram bot and its own PagerDuty integration**, so that a leak can be revoked without touching anything else. If your endpoints are fixed, you can add `IPAddressAllow=`/`IPAddressDeny=` in a drop-in.
 - **Reading world-readable files outside `/home`**, covered above.
 
 ### Sandboxing only works as a system unit
 
-The directives above are silently ignored in a `systemctl --user` unit: an
-unprivileged service manager cannot set up the namespaces or drop capabilities,
-and the unit starts anyway with no isolation at all. `install.sh` installs a
-system unit. perch also reports at startup the sandbox it actually got, not
-the one its unit file asked for:
+The directives above are silently ignored in a `systemctl --user` unit: an unprivileged service manager cannot set up the namespaces or drop capabilities, and the unit starts anyway with no isolation at all. `install.sh` installs a system unit. perch also reports at startup the sandbox it actually got, not the one its unit file asked for:
 
 ```
 INFO sandbox: root=read-only home=hidden proc=private capabilities=none seccomp=on
 ```
 
-If that line says `writable`, `visible`, `shared`, `retained` or `off`, the
-sandbox did not apply.
+If that line says `writable`, `visible`, `shared`, `retained` or `off`, the sandbox did not apply.
 
 ## Check it yourself
 
@@ -185,8 +141,7 @@ sudo ss -ltnp | grep perch
 
 ## Opting in to more access: `[diagnose]`
 
-`[diagnose]` reads the validator's log so alerts can name a likely cause. It is
-off by default and needs two deliberate changes in a drop-in:
+`[diagnose]` reads the validator's log so alerts can name a likely cause. It is off by default and needs two deliberate changes in a drop-in:
 
 ```ini
 # /etc/systemd/system/perch.service.d/diagnose.conf
@@ -195,47 +150,20 @@ ProtectHome=tmpfs
 BindReadOnlyPaths=/home/sol/logs
 ```
 
-`ProtectHome=tmpfs` replaces `/home` with an empty directory, and the bind
-mount exposes the log directory inside it, read-only. Nothing else under
-`/home` becomes visible: tested with a keypair in `/home/sol` next to
-`/home/sol/logs`, perch could read the log and could not see the keypair. The
-startup line then reports `home=empty` instead of `home=hidden`.
+`ProtectHome=tmpfs` replaces `/home` with an empty directory, and the bind mount exposes the log directory inside it, read-only. Nothing else under `/home` becomes visible: tested with a keypair in `/home/sol` next to `/home/sol/logs`, perch could read the log and could not see the keypair. The startup line then reports `home=empty` instead of `home=hidden`.
 
 ## Supply chain
 
-- **Dependencies.** 126 crates in the Linux release build
-  (`cargo tree --target x86_64-unknown-linux-musl -e normal --prefix none`),
-  every one under a permissive license (MIT, Apache-2.0, ISC, BSD, Zlib,
-  Unicode-3.0, CDLA-Permissive-2.0 for the bundled CA roots), none copyleft.
-  `Cargo.lock` is committed, and builds use `--locked`, so a release builds
-  against exactly the reviewed versions. The lockfile is checked against the
-  RustSec advisory database before a release (`cargo audit`); 1.4.2 updated
-  rustls, rustls-webpki, webpki-roots and tokio for advisories published in
-  October 2026, and 1.5.0 updated quinn-proto and quinn-udp, which are in the
-  lockfile but not in the Linux build. Two informational notices remain, with
-  no fixed version to move to: chrono and humantime are flagged unmaintained
-  (RUSTSEC-2026-0543, RUSTSEC-2026-0542).
-- **`unsafe`.** One block, in `src/node_exporter.rs`: the call to `uname(2)`,
-  which fills a fixed-size struct and has no other effect. There is no other
-  `unsafe` in perch's own code.
+- **Dependencies.** 126 crates in the Linux release build (`cargo tree --target x86_64-unknown-linux-musl -e normal --prefix none`), every one under a permissive license (MIT, Apache-2.0, ISC, BSD, Zlib, Unicode-3.0, CDLA-Permissive-2.0 for the bundled CA roots), none copyleft. `Cargo.lock` is committed, and builds use `--locked`, so a release builds against exactly the reviewed versions. The lockfile is checked against the RustSec advisory database before a release (`cargo audit`); 1.4.2 updated rustls, rustls-webpki, webpki-roots and tokio for advisories published in October 2026, and 1.5.0 updated quinn-proto and quinn-udp, which are in the lockfile but not in the Linux build. Two informational notices remain, with no fixed version to move to: chrono and humantime are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0542).
+- **`unsafe`.** One block, in `src/node_exporter.rs`: the call to `uname(2)`, which fills a fixed-size struct and has no other effect. There is no other `unsafe` in perch's own code.
 - **TLS** is rustls. There is no OpenSSL and no system TLS library.
-- **Release binaries** are statically linked (musl) and built by
-  [`.github/workflows/release.yml`](.github/workflows/release.yml) from the
-  tagged commit. Every third-party action in it is pinned to a full commit SHA.
-- **Checksums.** Each release publishes `SHA256SUMS`. `install.sh` refuses to
-  install a download that does not match.
-- **Provenance.** Each release archive carries a signed GitHub build-provenance
-  attestation. It proves that the file was built by this repository's workflow
-  from a specific commit:
+- **Release binaries** are statically linked (musl) and built by [`.github/workflows/release.yml`](.github/workflows/release.yml) from the tagged commit. Every third-party action in it is pinned to a full commit SHA.
+- **Checksums.** Each release publishes `SHA256SUMS`. `install.sh` refuses to install a download that does not match.
+- **Provenance.** Each release archive carries a signed GitHub build-provenance attestation. It proves that the file was built by this repository's workflow from a specific commit:
 
   ```sh
   gh attestation verify perch-x86_64-unknown-linux-musl.tar.gz -R TheChimpions/perch-watchtower
   ```
 
-- **The installer runs as root**, once. Download it, read it (it is about 150
-  lines), then run it. It creates the `perch` user and the directories above,
-  installs the binary and the unit, and never overwrites an existing config or
-  secrets file. It does not start the service.
-- **Building from source** needs nothing beyond `cargo build --release
-  --locked` on Rust 1.85 or newer. `install.sh --from-source` builds as the
-  invoking user, not root.
+- **The installer runs as root**, once. Download it, read it (it is about 150 lines), then run it. It creates the `perch` user and the directories above, installs the binary and the unit, and never overwrites an existing config or secrets file. It does not start the service.
+- **Building from source** needs nothing beyond `cargo build --release --locked` on Rust 1.85 or newer. `install.sh --from-source` builds as the invoking user, not root.

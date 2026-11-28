@@ -2,8 +2,7 @@
 
 **A Solana validator watchtower that pages you when your validator is in trouble, not when an RPC endpoint times out.**
 
-[![CI](https://github.com/TheChimpions/perch-watchtower/actions/workflows/ci.yml/badge.svg)](https://github.com/TheChimpions/perch-watchtower/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![CI](https://github.com/TheChimpions/perch-watchtower/actions/workflows/ci.yml/badge.svg)](https://github.com/TheChimpions/perch-watchtower/actions/workflows/ci.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 One static Rust binary, Apache-2.0, running on your own machines. No account, no hosted service, no telemetry. It alerts through your own PagerDuty and Telegram, works with free public RPC endpoints, and is run in production by a validator operator.
 

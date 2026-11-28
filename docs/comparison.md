@@ -1,31 +1,15 @@
 # perch vs agave-watchtower
 
-`agave-watchtower` ships with every Agave release and is what most validators
-run. This page compares the two feature by feature, says where agave-watchtower
-is the better choice, and maps its flags onto perch's config.
+`agave-watchtower` ships with every Agave release and is what most validators run. This page compares the two feature by feature, says where agave-watchtower is the better choice, and maps its flags onto perch's config.
 
-Every claim about agave-watchtower is checked against its source at
-[**v4.3.0**](https://github.com/anza-xyz/agave/tree/v4.3.0/watchtower), the
-latest release when this was written, and links to the line it comes from. If a
-newer release changes something here, please open an issue.
+Every claim about agave-watchtower is checked against its source at [**v4.3.0**](https://github.com/anza-xyz/agave/tree/v4.3.0/watchtower), the latest release when this was written, and links to the line it comes from. If a newer release changes something here, please open an issue.
 
 
 ## The core difference
 
-agave-watchtower asks each endpoint a set of questions every cycle and treats
-an endpoint that fails to answer as a failure
-([L513–523](https://github.com/anza-xyz/agave/blob/v4.3.0/watchtower/src/main.rs#L513-L523)). With three `--urls` it needs a majority to agree
-([L593](https://github.com/anza-xyz/agave/blob/v4.3.0/watchtower/src/main.rs#L593)), so one flaky endpoint is outvoted. When a majority cannot be
-reached, it alerts that the *watchtower* is unreliable ([L626–635](https://github.com/anza-xyz/agave/blob/v4.3.0/watchtower/src/main.rs#L626-L635)), through
-the same channels and at the same PagerDuty severity, `critical`
-([nt L211](https://github.com/anza-xyz/agave/blob/v4.3.0/notifier/src/lib.rs#L211)), as a delinquent validator. With a single `--url`, any RPC error
-does that. `--ignore-http-bad-gateway` suppresses HTTP 502 and nothing else
-([L514–520](https://github.com/anza-xyz/agave/blob/v4.3.0/watchtower/src/main.rs#L514-L520)).
+agave-watchtower asks each endpoint a set of questions every cycle and treats an endpoint that fails to answer as a failure ([L513–523](https://github.com/anza-xyz/agave/blob/v4.3.0/watchtower/src/main.rs#L513-L523)). With three `--urls` it needs a majority to agree ([L593](https://github.com/anza-xyz/agave/blob/v4.3.0/watchtower/src/main.rs#L593)), so one flaky endpoint is outvoted. When a majority cannot be reached, it alerts that the *watchtower* is unreliable ([L626–635](https://github.com/anza-xyz/agave/blob/v4.3.0/watchtower/src/main.rs#L626-L635)), through the same channels and at the same PagerDuty severity, `critical` ([nt L211](https://github.com/anza-xyz/agave/blob/v4.3.0/notifier/src/lib.rs#L211)), as a delinquent validator. With a single `--url`, any RPC error does that. `--ignore-http-bad-gateway` suppresses HTTP 502 and nothing else ([L514–520](https://github.com/anza-xyz/agave/blob/v4.3.0/watchtower/src/main.rs#L514-L520)).
 
-perch treats a failure to answer as *unknown*, a separate type from unhealthy,
-and there is no code path from unknown to a page. Losing sight of the cluster
-is still reported, but as its own condition with its own, much longer
-thresholds: Telegram at 5 minutes, a page at 20.
+perch treats a failure to answer as *unknown*, a separate type from unhealthy, and there is no code path from unknown to a page. Losing sight of the cluster is still reported, but as its own condition with its own, much longer thresholds: Telegram at 5 minutes, a page at 20.
 
 ## At a glance
 
@@ -104,21 +88,15 @@ thresholds: Telegram at 5 minutes, a page at 20.
 
 ## Where agave-watchtower is the better choice
 
-- **You need Slack, Discord or SMS.** perch delivers only to PagerDuty and
-  Telegram.
-- **You want nothing extra installed.** agave-watchtower is already on every
-  machine with Agave.
-- **You want the monitor maintained by the client team**, versioned with the
-  validator.
+- **You need Slack, Discord or SMS.** perch delivers only to PagerDuty and Telegram.
+- **You want nothing extra installed.** agave-watchtower is already on every machine with Agave.
+- **You want the monitor maintained by the client team**, versioned with the validator.
 
-Running both is reasonable: agave-watchtower as a second opinion on a separate,
-non-paging channel, and perch as the one that pages.
+Running both is reasonable: agave-watchtower as a second opinion on a separate, non-paging channel, and perch as the one that pages.
 
 ## Moving over
 
-The secret names are the same, so an existing `PAGERDUTY_INTEGRATION_KEY`,
-`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` work unchanged in
-`/etc/perch/env`.
+The secret names are the same, so an existing `PAGERDUTY_INTEGRATION_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` work unchanged in `/etc/perch/env`.
 
 | agave-watchtower | perch |
 |---|---|

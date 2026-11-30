@@ -193,6 +193,8 @@ A validator's own RPC answering but lagging is invisible to every other check �
 
 Suppressing noise must not become silently ignoring an outage. If fewer than `min_definite` endpoints answer, all checks freeze — and that state is itself reported: Telegram at 5 minutes, PagerDuty at 20. Long enough that ordinary provider flakiness never reaches it.
 
+The one exception is a `cluster-restart` window. A halted cluster takes its public RPC providers down with it, so blindness there is the expected state, not a fault in the monitoring path: it is not counted, and the clock starts from zero if the window ends while still blind.
+
 Likewise, if the cluster is visible but one check stays inconclusive past the blindness page threshold, that check is reported once as starved — a frozen check nobody knows about is worse than a noisy one.
 
 ### Delegation program compliance

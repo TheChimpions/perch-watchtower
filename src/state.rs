@@ -351,6 +351,20 @@ impl BlindnessState {
         BlindnessEvent::Quiet
     }
 
+    /// A blind cycle inside a cluster-restart window. The cluster is down and
+    /// the public RPC providers go down with it, so there is nothing to see and
+    /// nothing to report: the clock does not run, and starts from zero if the
+    /// window ends while still blind. An incident announced before the window
+    /// stays open, without escalating, so its recovery is still reported.
+    pub fn hold(&mut self, now: Instant) {
+        if self.notified || self.paged {
+            self.blind_since.get_or_insert(now);
+        } else {
+            self.blind_since = None;
+            self.incident_key = None;
+        }
+    }
+
     /// The blindness incident is only cleared once a recovery has been reported.
     pub fn clear_incident(&mut self) {
         self.incident_key = None;
@@ -846,6 +860,80 @@ mod tests {
                 BlindnessEvent::Quiet
             );
         }
+    }
+
+    #[test]
+    fn held_blindness_does_not_run_the_clock() {
+        let mut b = BlindnessState::default();
+        let t0 = Instant::now();
+        let (notify, page) = (Duration::from_secs(300), Duration::from_secs(1200));
+        // Eleven hours blind inside a cluster-restart window.
+        for i in 0..660 {
+            b.hold(t0 + Duration::from_secs(60 * i));
+        }
+        assert_eq!(b.incident_key(), None);
+        // The window ends, still blind: the thresholds count from here.
+        let end = t0 + Duration::from_secs(60 * 660);
+        assert_eq!(b.observe(false, notify, page, end), BlindnessEvent::Quiet);
+        assert_eq!(
+            b.observe(false, notify, page, end + Duration::from_secs(240)),
+            BlindnessEvent::Quiet,
+            "time blind inside the window must not count toward the thresholds"
+        );
+        assert!(matches!(
+            b.observe(false, notify, page, end + Duration::from_secs(300)),
+            BlindnessEvent::Notify { .. }
+        ));
+    }
+
+    #[test]
+    fn a_hold_forgets_blindness_from_before_the_window() {
+        let mut b = BlindnessState::default();
+        let t0 = Instant::now();
+        let (notify, page) = (Duration::from_secs(300), Duration::from_secs(1200));
+        // Blind for four minutes, then the window is armed.
+        b.observe(false, notify, page, t0);
+        b.observe(false, notify, page, t0 + Duration::from_secs(240));
+        b.hold(t0 + Duration::from_secs(300));
+        assert_eq!(
+            b.observe(false, notify, page, t0 + Duration::from_secs(360)),
+            BlindnessEvent::Quiet
+        );
+        // Visible again with nothing announced: nothing to resolve.
+        assert_eq!(
+            b.observe(true, notify, page, t0 + Duration::from_secs(420)),
+            BlindnessEvent::Quiet
+        );
+    }
+
+    #[test]
+    fn an_incident_announced_before_a_hold_still_resolves() {
+        let (notify, page) = (Duration::from_secs(300), Duration::from_secs(1200));
+        let t0 = Instant::now();
+        let mut b = BlindnessState::default();
+        b.observe(false, notify, page, t0);
+        assert!(matches!(
+            b.observe(false, notify, page, t0 + Duration::from_secs(360)),
+            BlindnessEvent::Notify { .. }
+        ));
+        let key = b.incident_key().map(str::to_string);
+        // Held past the page threshold: no escalation, same incident.
+        b.hold(t0 + Duration::from_secs(3600));
+        assert_eq!(b.incident_key().map(str::to_string), key);
+        assert!(matches!(
+            b.observe(true, notify, page, t0 + Duration::from_secs(3660)),
+            BlindnessEvent::Recovered { .. }
+        ));
+
+        // The same after a perch restart, which keeps only the key and the
+        // fact that it was announced.
+        let mut restored = BlindnessState::default();
+        restored.restore(key, true);
+        restored.hold(t0);
+        assert!(matches!(
+            restored.observe(true, notify, page, t0 + Duration::from_secs(60)),
+            BlindnessEvent::Recovered { .. }
+        ));
     }
 
     #[test]

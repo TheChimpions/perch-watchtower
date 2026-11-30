@@ -741,7 +741,13 @@ async fn run_cycle(
         debug!("silence file is active; paging is suppressed");
     }
 
-    if run_cluster {
+    // A cluster restart takes the public RPC providers down with the cluster,
+    // so being unable to see it is part of what the window was armed for.
+    let blindness_held = !visible && matches!(silence, state::Silence::ClusterRestart { .. });
+    if blindness_held {
+        debug!("blind during a cluster restart window; not counted");
+        rt.blindness.hold(now);
+    } else if run_cluster {
         handle_blindness(config, notifier, rt, visible, silenced, now).await;
     }
 
@@ -1033,7 +1039,7 @@ async fn run_cycle(
     }));
 
     if let Some(hb) = heartbeat {
-        hb.beat(visible).await;
+        hb.beat(visible || blindness_held).await;
     }
 
     maybe_self_test(config, notifier, rt).await;
@@ -1948,7 +1954,9 @@ async fn handle_blindness(
             rt.blind_announced = false;
             Alert {
                 kind: AlertKind::Resolve,
-                severity: state::effective_severity(Severity::Page, silenced, config.silence.notify_while_silenced),
+                // Never silenced: the notice it answers was sent whatever the
+                // silence, and a page opened before the window has to close.
+                severity: Severity::Page,
                 key,
                 title: "Watchtower visibility restored".into(),
                 body: format!(

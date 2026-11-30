@@ -111,6 +111,7 @@ How it differs from `maint restart`:
 - **Slots are followed per endpoint.** The cluster usually resumes below the highest slot seen before the halt, and endpoints come back at different times. Any endpoint moving forward for two cycles in a row counts as producing again. Stall baselines are reset at that point, so the abandoned fork's higher slots do not keep the stall checks firing.
 - **A failed attempt goes back to waiting.** If the cluster halts again before this validator has recovered, the window returns to halted.
 - **It survives a perch restart.** The phase is written into the silence file, so a host reboot during the upgrade picks up where it left off.
+- **Losing sight of the cluster is not reported.** The public RPC providers go down with the cluster and this validator's own RPC is off while it waits, so too few endpoints answer. Inside the window that sends no "cannot see the cluster" notice or page and the heartbeat keeps checking in. If the window ends while perch is still blind, the blindness thresholds count from that moment.
 - **Resuming needs the same two clean cycles** as `maint restart`, on the same vote checks plus `cluster_stalled` and `cluster_stake`. Alerting stays held until the cluster is producing blocks and enough of it is back above the stake floor.
 
 The deadline is still the backstop when nothing is waiting. If it passes, the window closes, alerting resumes, and Telegram says which stage the restart had reached.
@@ -129,7 +130,7 @@ So the hub caches each peer's last-seen declaration, and honours it even after t
 
 While a peer's window is open, the hub's checks on it are frozen, not inconclusive: a long window, such as a cluster restart, is never reported as "cannot be evaluated". Alerts the hub sends about a peer are tagged with the peer's cluster, so a testnet box's alert from a mainnet hub says `[testnet]`.
 
-Plain timed silences work too: `perch maint 30m`, `perch maint off`, and `perch maint` to show state. While a box is silenced its own checks go to the journal only -- nothing to PagerDuty, nothing to Telegram. A 🚨 about a validator you just took down reads as an alarm, and it is not one. The lifecycle messages still arrive -- "back online, monitoring resumed" and "window expired, paging resumed" -- so the timeline has its start and its end. If you want the middle too, set `[silence] notify_while_silenced = true` and pages become Telegram notes instead of being dropped.
+Plain timed silences work too: `perch maint 30m`, `perch maint off`, and `perch maint` to show state. While a box is silenced its own checks go to the journal only -- nothing to PagerDuty, nothing to Telegram. A 🚨 about a validator you just took down reads as an alarm, and it is not one. The lifecycle messages still arrive -- "back online, monitoring resumed" and "window expired, paging resumed" -- so the timeline has its start and its end. If you want the middle too, set `[silence] notify_while_silenced = true` and pages become Telegram notes instead of being dropped. The blindness page follows the same rule; its earlier Telegram notice and its "visibility restored" are sent whatever the silence.
 
 ## Verify your alerting before trusting it
 

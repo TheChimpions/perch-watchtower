@@ -210,6 +210,13 @@ impl Notifier {
             AlertKind::Info => info!(key = %alert.key, "{}: {}", alert.title, alert.body),
         }
 
+        // Log is the journal's tier, and the line above is all of it. Telegram
+        // gets everything else, so without this a page held by a silence
+        // still arrived there.
+        if alert.severity == Severity::Log {
+            return;
+        }
+
         if self.dry_run {
             info!("dry run: not delivering {:?} to any channel", alert.kind);
             return;

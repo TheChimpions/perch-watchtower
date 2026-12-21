@@ -71,18 +71,18 @@ impl PeerStatus {
             Some(age) if age <= stale_after => PeerHealth::Live,
             Some(age) => PeerHealth::Down(format!(
                 "last cycled {} ago",
-                humantime::format_duration(Duration::from_secs(age.as_secs()))
+                crate::duration::format(Duration::from_secs(age.as_secs()))
             )),
             // Reachable, no cycle yet. Whether that is alarming depends
             // entirely on how long it has been up.
             None => match self.uptime {
                 Some(up) if up <= stale_after => PeerHealth::Unknown(format!(
                     "started {} ago, first cycle not complete",
-                    humantime::format_duration(Duration::from_secs(up.as_secs()))
+                    crate::duration::format(Duration::from_secs(up.as_secs()))
                 )),
                 Some(up) => PeerHealth::Down(format!(
                     "up {} without completing a cycle",
-                    humantime::format_duration(Duration::from_secs(up.as_secs()))
+                    crate::duration::format(Duration::from_secs(up.as_secs()))
                 )),
                 // Cannot tell how long it has been up, so cannot tell whether
                 // this is startup or a wedge. Never page on that.
@@ -116,7 +116,7 @@ impl PeerStatus {
                 let age = self.last_cycle_age.unwrap_or_default();
                 format!(
                     "ok, cycled {} ago, {vis}",
-                    humantime::format_duration(Duration::from_secs(age.as_secs()))
+                    crate::duration::format(Duration::from_secs(age.as_secs()))
                 )
             }
         }

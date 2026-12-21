@@ -1910,6 +1910,94 @@
       }
     },
     {
+      "type": "timeseries",
+      "title": "Vote credit rate below baseline",
+      "description": "How far the credits a validator earns per slot per staked SOL, outside its own leader slots, are below its own baseline from the hours before. A validator whose votes arrive late shows here while its vote distance still looks fine. Default limits: 20% notifies, 30% pages.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * (1 - max by (validator) (perch_validator_credit_rate{job=~\"$job\", instance=~\"$instance\", validator=~\"$validator\"}) / max by (validator) (perch_validator_credit_rate_baseline{job=~\"$job\", instance=~\"$instance\", validator=~\"$validator\"}))",
+          "legendFormat": "{{validator}}",
+          "refId": "A",
+          "editorMode": "code",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "axisSoftMin": 0,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 20
+              },
+              {
+                "color": "red",
+                "value": 30
+              }
+            ]
+          },
+          "decimals": 1,
+          "noValue": "Needs 45 minutes of history"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 19,
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 45
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      }
+    },
+    {
       "type": "table",
       "title": "Leader slots this epoch",
       "description": "Assigned leader slots and blocks produced so far this epoch.",
@@ -2118,12 +2206,12 @@
           "show": false
         }
       },
-      "id": 19,
+      "id": 20,
       "gridPos": {
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 45
+        "y": 53
       },
       "datasource": {
         "type": "prometheus",
@@ -2135,12 +2223,12 @@
       "title": "Alpenglow",
       "collapsed": false,
       "panels": [],
-      "id": 20,
+      "id": 21,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 51
+        "y": 59
       }
     },
     {
@@ -2195,12 +2283,12 @@
           "values": false
         }
       },
-      "id": 21,
+      "id": 22,
       "gridPos": {
         "h": 4,
         "w": 8,
         "x": 0,
-        "y": 52
+        "y": 60
       },
       "datasource": {
         "type": "prometheus",
@@ -2261,12 +2349,12 @@
           "values": false
         }
       },
-      "id": 22,
+      "id": 23,
       "gridPos": {
         "h": 4,
         "w": 8,
         "x": 8,
-        "y": 52
+        "y": 60
       },
       "datasource": {
         "type": "prometheus",
@@ -2327,12 +2415,12 @@
           "values": false
         }
       },
-      "id": 23,
+      "id": 24,
       "gridPos": {
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 52
+        "y": 60
       },
       "datasource": {
         "type": "prometheus",
@@ -2452,12 +2540,12 @@
           "sort": "desc"
         }
       },
-      "id": 24,
+      "id": 25,
       "gridPos": {
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 56
+        "y": 64
       },
       "datasource": {
         "type": "prometheus",
@@ -2785,12 +2873,12 @@
           "show": false
         }
       },
-      "id": 25,
+      "id": 26,
       "gridPos": {
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 63
+        "y": 71
       },
       "datasource": {
         "type": "prometheus",
@@ -2802,12 +2890,12 @@
       "title": "RPC endpoints",
       "collapsed": false,
       "panels": [],
-      "id": 26,
+      "id": 27,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 70
+        "y": 78
       }
     },
     {
@@ -2882,12 +2970,12 @@
           "mode": "single"
         }
       },
-      "id": 27,
+      "id": 28,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 71
+        "y": 79
       },
       "datasource": {
         "type": "prometheus",
@@ -2975,12 +3063,12 @@
           "sort": "desc"
         }
       },
-      "id": 28,
+      "id": 29,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 71
+        "y": 79
       },
       "datasource": {
         "type": "prometheus",
@@ -3058,12 +3146,12 @@
           "sort": "desc"
         }
       },
-      "id": 29,
+      "id": 30,
       "gridPos": {
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 79
+        "y": 87
       },
       "datasource": {
         "type": "prometheus",
@@ -3075,12 +3163,12 @@
       "title": "Disks",
       "collapsed": false,
       "panels": [],
-      "id": 30,
+      "id": 31,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 86
+        "y": 94
       }
     },
     {
@@ -3159,12 +3247,12 @@
           "sort": "desc"
         }
       },
-      "id": 31,
+      "id": 32,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 87
+        "y": 95
       },
       "datasource": {
         "type": "prometheus",
@@ -3239,12 +3327,12 @@
           "sort": "desc"
         }
       },
-      "id": 32,
+      "id": 33,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 87
+        "y": 95
       },
       "datasource": {
         "type": "prometheus",
@@ -3340,12 +3428,12 @@
           "sort": "desc"
         }
       },
-      "id": 33,
+      "id": 34,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 95
+        "y": 103
       },
       "datasource": {
         "type": "prometheus",
@@ -3466,12 +3554,12 @@
           "show": false
         }
       },
-      "id": 34,
+      "id": 35,
       "gridPos": {
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 95
+        "y": 103
       },
       "datasource": {
         "type": "prometheus",
@@ -3625,12 +3713,12 @@
           "show": false
         }
       },
-      "id": 35,
+      "id": 36,
       "gridPos": {
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 95
+        "y": 103
       },
       "datasource": {
         "type": "prometheus",
@@ -3642,12 +3730,12 @@
       "title": "Firedancer",
       "collapsed": false,
       "panels": [],
-      "id": 36,
+      "id": 37,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 103
+        "y": 111
       }
     },
     {
@@ -3979,12 +4067,12 @@
           "mode": "single"
         }
       },
-      "id": 37,
+      "id": 38,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 104
+        "y": 112
       },
       "datasource": {
         "type": "prometheus",
@@ -4121,12 +4209,12 @@
           "mode": "single"
         }
       },
-      "id": 38,
+      "id": 39,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 104
+        "y": 112
       },
       "datasource": {
         "type": "prometheus",
@@ -4211,12 +4299,12 @@
           "sort": "desc"
         }
       },
-      "id": 39,
+      "id": 40,
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 112
+        "y": 120
       },
       "datasource": {
         "type": "prometheus",
@@ -4326,12 +4414,12 @@
           "sort": "desc"
         }
       },
-      "id": 40,
+      "id": 41,
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 112
+        "y": 120
       },
       "datasource": {
         "type": "prometheus",
@@ -4624,12 +4712,12 @@
           "show": false
         }
       },
-      "id": 41,
+      "id": 42,
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 112
+        "y": 120
       },
       "datasource": {
         "type": "prometheus",
@@ -4641,12 +4729,12 @@
       "title": "Watchtowers",
       "collapsed": false,
       "panels": [],
-      "id": 42,
+      "id": 43,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 120
+        "y": 128
       }
     },
     {
@@ -4720,12 +4808,12 @@
           "sort": "desc"
         }
       },
-      "id": 43,
+      "id": 44,
       "gridPos": {
         "h": 7,
         "w": 8,
         "x": 0,
-        "y": 121
+        "y": 129
       },
       "datasource": {
         "type": "prometheus",
@@ -4799,12 +4887,12 @@
           "sort": "desc"
         }
       },
-      "id": 44,
+      "id": 45,
       "gridPos": {
         "h": 7,
         "w": 8,
         "x": 8,
-        "y": 121
+        "y": 129
       },
       "datasource": {
         "type": "prometheus",
@@ -4883,12 +4971,12 @@
           "mode": "single"
         }
       },
-      "id": 45,
+      "id": 46,
       "gridPos": {
         "h": 7,
         "w": 8,
         "x": 16,
-        "y": 121
+        "y": 129
       },
       "datasource": {
         "type": "prometheus",
@@ -5091,12 +5179,12 @@
           "show": false
         }
       },
-      "id": 46,
+      "id": 47,
       "gridPos": {
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 128
+        "y": 136
       },
       "datasource": {
         "type": "prometheus",
@@ -5171,12 +5259,12 @@
           "sort": "desc"
         }
       },
-      "id": 47,
+      "id": 48,
       "gridPos": {
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 128
+        "y": 136
       },
       "datasource": {
         "type": "prometheus",
@@ -5188,12 +5276,12 @@
       "title": "Notifications",
       "collapsed": false,
       "panels": [],
-      "id": 48,
+      "id": 49,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 135
+        "y": 143
       }
     },
     {
@@ -5369,12 +5457,12 @@
           "show": false
         }
       },
-      "id": 49,
+      "id": 50,
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 136
+        "y": 144
       },
       "datasource": {
         "type": "prometheus",
@@ -5478,12 +5566,12 @@
         }
       },
       "interval": "5m",
-      "id": 50,
+      "id": 51,
       "gridPos": {
         "h": 8,
         "w": 16,
         "x": 8,
-        "y": 136
+        "y": 144
       },
       "datasource": {
         "type": "prometheus",
@@ -5562,12 +5650,12 @@
           "sort": "desc"
         }
       },
-      "id": 51,
+      "id": 52,
       "gridPos": {
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 144
+        "y": 152
       },
       "datasource": {
         "type": "prometheus",

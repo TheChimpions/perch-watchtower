@@ -377,7 +377,7 @@ pub enum Silence {
     /// No file, so nothing suppressed.
     None,
     /// Suppress paging until a fixed time.
-    Until(chrono::DateTime<chrono::Utc>),
+    Until(jiff::Timestamp),
     /// Suppress paging until the validator is healthy again, then clear itself.
     ///
     /// A restart takes as long as it takes. A fixed timer is either too short
@@ -387,7 +387,7 @@ pub enum Silence {
     /// `deadline` is a backstop: a restart that never finishes is an outage, not
     /// maintenance, so the window expires and paging resumes.
     UntilRecovered {
-        deadline: chrono::DateTime<chrono::Utc>,
+        deadline: jiff::Timestamp,
     },
     /// A coordinated cluster restart: hold every alert while the cluster is
     /// halted, say when it halts and when it produces blocks again, and resume
@@ -399,7 +399,7 @@ pub enum Silence {
     /// `phase` is written back into the file, so a perch restart mid-window
     /// (a host reboot during the upgrade, say) keeps its place.
     ClusterRestart {
-        deadline: chrono::DateTime<chrono::Utc>,
+        deadline: jiff::Timestamp,
         phase: ClusterPhase,
     },
 }
@@ -440,7 +440,7 @@ impl Silence {
     }
 
     /// When the window ends at the latest, if it has an end.
-    pub fn deadline(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+    pub fn deadline(&self) -> Option<jiff::Timestamp> {
         match self {
             Silence::None => None,
             Silence::Until(t) => Some(*t),
@@ -452,8 +452,8 @@ impl Silence {
 }
 
 /// The silence file body for a cluster-restart window.
-pub fn cluster_restart_contents(deadline: chrono::DateTime<chrono::Utc>, phase: ClusterPhase) -> String {
-    format!("cluster {} {}\n", deadline.format("%Y-%m-%dT%H:%M:%SZ"), phase.word())
+pub fn cluster_restart_contents(deadline: jiff::Timestamp, phase: ClusterPhase) -> String {
+    format!("cluster {} {}\n", deadline.strftime("%Y-%m-%dT%H:%M:%SZ"), phase.word())
 }
 
 /// Read the silence file.
@@ -465,7 +465,7 @@ pub fn cluster_restart_contents(deadline: chrono::DateTime<chrono::Utc>, phase: 
 ///   cluster 2026-09-18T04:30:00Z   until the cluster restarts and this
 ///                                  validator recovers, or that deadline;
 ///                                  perch appends the phase it has reached
-pub fn read_silence(path: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Silence {
+pub fn read_silence(path: Option<&str>, now: jiff::Timestamp) -> Silence {
     let Some(path) = path else {
         return Silence::None;
     };
@@ -476,7 +476,7 @@ pub fn read_silence(path: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> S
 
     if trimmed.is_empty() {
         // Far-future stand-in for "no end given".
-        return Silence::Until(now + chrono::Duration::days(3650));
+        return Silence::Until(now + jiff::SignedDuration::from_hours(24 * 3650));
     }
 
     if let Some(rest) = trimmed.strip_prefix("cluster") {
@@ -484,9 +484,8 @@ pub fn read_silence(path: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> S
         // Same backstop as `auto`: no readable deadline is an hour, not forever.
         let deadline = words
             .next()
-            .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok())
-            .map(|d| d.with_timezone(&chrono::Utc))
-            .unwrap_or_else(|| now + chrono::Duration::hours(1));
+            .and_then(|d| d.parse::<jiff::Timestamp>().ok())
+            .unwrap_or_else(|| now + jiff::SignedDuration::from_hours(1));
         let phase = words
             .next()
             .and_then(ClusterPhase::parse)
@@ -495,31 +494,27 @@ pub fn read_silence(path: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> S
     }
 
     if let Some(rest) = trimmed.strip_prefix("auto") {
-        return match chrono::DateTime::parse_from_rfc3339(rest.trim()) {
-            Ok(d) => Silence::UntilRecovered {
-                deadline: d.with_timezone(&chrono::Utc),
-            },
+        return match rest.trim().parse::<jiff::Timestamp>() {
+            Ok(deadline) => Silence::UntilRecovered { deadline },
             // No parseable deadline: default to an hour rather than forever, so
             // a malformed file cannot silence a validator indefinitely.
             Err(_) => Silence::UntilRecovered {
-                deadline: now + chrono::Duration::hours(1),
+                deadline: now + jiff::SignedDuration::from_hours(1),
             },
         };
     }
 
-    match chrono::DateTime::parse_from_rfc3339(trimmed) {
-        Ok(until) if now < until.with_timezone(&chrono::Utc) => {
-            Silence::Until(until.with_timezone(&chrono::Utc))
-        }
+    match trimmed.parse::<jiff::Timestamp>() {
+        Ok(until) if now < until => Silence::Until(until),
         Ok(_) => Silence::None,
         // Unparseable: the operator meant to suppress something, and a typo
         // should not hand them a surprise page. Treated as open-ended.
-        Err(_) => Silence::Until(now + chrono::Duration::days(3650)),
+        Err(_) => Silence::Until(now + jiff::SignedDuration::from_hours(24 * 3650)),
     }
 }
 
 /// Retained for callers that only need a yes/no.
-pub fn silence_active(path: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> bool {
+pub fn silence_active(path: Option<&str>, now: jiff::Timestamp) -> bool {
     read_silence(path, now).suppresses_paging()
 }
 
@@ -1061,7 +1056,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("silence");
         std::fs::write(&path, "auto 2099-01-01T00:00:00Z").unwrap();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         match read_silence(Some(path.to_str().unwrap()), now) {
             Silence::UntilRecovered { deadline } => assert!(deadline > now),
             other => panic!("expected UntilRecovered, got {other:?}"),
@@ -1076,10 +1071,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("silence");
         std::fs::write(&path, "auto").unwrap();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         match read_silence(Some(path.to_str().unwrap()), now) {
             Silence::UntilRecovered { deadline } => {
-                let hours = (deadline - now).num_minutes();
+                let hours = deadline.duration_since(now).as_mins();
                 assert!((55..=65).contains(&hours), "got {hours} minutes");
             }
             other => panic!("expected UntilRecovered, got {other:?}"),
@@ -1093,10 +1088,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("silence");
         let p = path.to_str().unwrap();
-        let now = chrono::Utc::now();
-        let deadline = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let now = jiff::Timestamp::now();
+        let deadline = "2099-01-01T00:00:00Z".parse::<jiff::Timestamp>().unwrap();
         for phase in [ClusterPhase::Running, ClusterPhase::Halted, ClusterPhase::Restarted] {
             std::fs::write(&path, cluster_restart_contents(deadline, phase)).unwrap();
             assert_eq!(read_silence(Some(p), now), Silence::ClusterRestart { deadline, phase });
@@ -1116,10 +1109,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("silence");
         std::fs::write(&path, "cluster").unwrap();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         match read_silence(Some(path.to_str().unwrap()), now) {
             Silence::ClusterRestart { deadline, phase } => {
-                let minutes = (deadline - now).num_minutes();
+                let minutes = deadline.duration_since(now).as_mins();
                 assert!((55..=65).contains(&minutes), "got {minutes} minutes");
                 assert_eq!(phase, ClusterPhase::Running);
             }
@@ -1135,21 +1128,77 @@ mod tests {
         let path = dir.join("silence");
         std::fs::write(&path, "2020-01-01T00:00:00Z").unwrap();
         let p = path.to_str().unwrap();
-        assert!(!silence_active(Some(p), chrono::Utc::now()));
+        assert!(!silence_active(Some(p), jiff::Timestamp::now()));
 
         std::fs::write(&path, "2999-01-01T00:00:00Z").unwrap();
-        assert!(silence_active(Some(p), chrono::Utc::now()));
+        assert!(silence_active(Some(p), jiff::Timestamp::now()));
 
         std::fs::write(&path, "").unwrap();
-        assert!(silence_active(Some(p), chrono::Utc::now()));
+        assert!(silence_active(Some(p), jiff::Timestamp::now()));
 
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A deadline is written by `perch maint`, by the old shell script some
+    /// boxes had, or by hand. Every form that was read before must be read the
+    /// same after the change of date library.
+    #[test]
+    fn every_way_a_deadline_has_been_written_is_still_read() {
+        let dir = std::env::temp_dir().join(format!("perch-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("silence");
+        let p = path.to_str().unwrap();
+        let now: jiff::Timestamp = "2026-12-21T12:00:00Z".parse().unwrap();
+        let two_pm: jiff::Timestamp = "2026-12-21T14:00:00Z".parse().unwrap();
+        for written in [
+            "2026-12-21T14:00:00Z",
+            "2026-12-21T14:00:00Z\n",
+            "2026-12-21T14:00:00+00:00",
+            "2026-12-21T16:00:00+02:00",
+            "2026-12-21T09:00:00-05:00",
+            "2026-12-21T14:00:00.000000000Z",
+        ] {
+            std::fs::write(&path, written).unwrap();
+            assert_eq!(read_silence(Some(p), now).deadline(), Some(two_pm), "{written:?}");
+            std::fs::write(&path, format!("auto {written}")).unwrap();
+            assert!(
+                matches!(read_silence(Some(p), now), Silence::UntilRecovered { deadline } if deadline == two_pm),
+                "auto {written:?}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// No offset is not a time anyone can act on. A plain window with one
+    /// stays open-ended, as a typo always has; an `auto` window falls back to
+    /// an hour so it cannot silence a validator for ever.
+    #[test]
+    fn a_deadline_that_cannot_be_read_keeps_its_old_meaning() {
+        let dir = std::env::temp_dir().join(format!("perch-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("silence");
+        let p = path.to_str().unwrap();
+        let now: jiff::Timestamp = "2026-12-21T12:00:00Z".parse().unwrap();
+        let hour = jiff::SignedDuration::from_hours(1);
+        for written in ["2026-12-21", "2026-12-21T14:00:00", "14:00", "tomorrow", "99999-01-01T00:00:00Z"] {
+            std::fs::write(&path, written).unwrap();
+            let Silence::Until(until) = read_silence(Some(p), now) else {
+                panic!("{written:?} must still silence");
+            };
+            assert!(until.duration_since(now).as_hours() > 24 * 3000, "{written:?}");
+            std::fs::write(&path, format!("auto {written}")).unwrap();
+            assert!(
+                matches!(read_silence(Some(p), now), Silence::UntilRecovered { deadline } if deadline == now + hour),
+                "auto {written:?}"
+            );
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn absent_silence_file_does_not_silence() {
-        assert!(!silence_active(Some("/nonexistent/perch/silence"), chrono::Utc::now()));
-        assert!(!silence_active(None, chrono::Utc::now()));
+        assert!(!silence_active(Some("/nonexistent/perch/silence"), jiff::Timestamp::now()));
+        assert!(!silence_active(None, jiff::Timestamp::now()));
     }
 }
 

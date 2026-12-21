@@ -292,6 +292,27 @@ The identity balance is not watched at all. Under Alpenglow votes are not transa
 
 See [design.md](design.md#the-vote-account-is-the-balance-that-matters) for the rules and where each one comes from in Agave.
 
+## Votes that land late
+
+A validator can vote on every slot, stay within a few slots of the tip, and still earn much less than it should, because its votes reach the leader too late to be counted. `vote_lag` and `vote_stalled` see nothing: the last vote is recent and the credits keep rising. On 2026-12-20 mind-main was moved onto a network path with bad routing and earned 35% fewer credits for seventeen hours with every check healthy.
+
+`vote_credit_rate` watches for that by comparing how fast the validator earns credits with how fast it was earning them over the hours before:
+
+| | when | goes to |
+|---|---|---|
+| `vote_credit_rate_critical` | the rate is at least `page_drop_percent` (30) below its baseline | PagerDuty and Telegram |
+| `vote_credit_rate_warn` | it is at least `warn_drop_percent` (20) below, and less than the paging threshold | Telegram |
+
+**What is measured.** Credits per slot per staked SOL, so a change of stake at an epoch boundary does not move it. Cycles in which the validator had leader slots are left out: the credits for one leader rotation are more than an hour of voting earns a small validator, and would swamp any drop. The recent rate is the median over `window` (15m) and the baseline is the median over `baseline` (6h) before that. Replayed against mind-main's history, this crosses the paging threshold 13 minutes into the incident and fires 10 minutes later (`pending_for`).
+
+**The baseline stops learning while the rate is down.** Otherwise a few hours into a bad spell the baseline would be made of it, and the alert would resolve with nothing fixed. It also survives a restart of perch. A drop that is still there after `rebaseline_after` (24h) is accepted as the new normal, so a lasting change in what the cluster pays cannot alert for ever; `"0s"` never accepts one.
+
+**What it cannot tell apart.** It compares the validator with itself, not with the cluster, so a move in what every validator earns looks the same as this validator's own trouble. Over thirty days of mainnet history the largest of those was 18% for half an hour, which is why the default warning sits at 20%. If every validator you watch alerts at once, look at the cluster first.
+
+**When it has no opinion.** For the first 45 minutes after a fresh install, while the baseline is built. While the validator is earning nothing at all, which is `vote_stalled`'s to report. And for a validator large enough to lead in most cycles (roughly 1% of stake and up), where too few cycles are left to measure; it stays healthy rather than guess.
+
+When it fires, look at the network path before the validator: a new provider, tunnel or route since the baseline was good. `perch_validator_credit_rate` and `perch_validator_credit_rate_baseline` are the two numbers it compares, and the Grafana dashboard plots the gap.
+
 ## Seeing what it is doing
 
 There is deliberately no web app. Grafana already does that job better, and a web app on a host next to validator infrastructure is auth, TLS, sessions and a patch cadence you do not need. (The metrics port serves a read-only HTML snapshot at `/`, and nothing else.) Instead there are two surfaces, each for a different question.
@@ -445,6 +466,8 @@ perch_endpoint_slot{endpoint="..."}
 perch_endpoint_transient_errors_total{endpoint="..."}
 perch_validator_last_vote_slot{identity="...",validator="..."}   every perch_validator_* series carries both
 perch_validator_credits{identity="..."}
+perch_validator_credit_rate{...}           credits per slot per staked SOL outside its leader slots, recent median
+perch_validator_credit_rate_baseline{...}  the same over the hours before; vote_credit_rate compares the two
 perch_validator_delinquent{identity="..."}
 perch_validator_vote_account_balance_sol{identity="...",validator="..."}
 perch_validator_bls_registered{identity="...",validator="..."}   1, 0, or absent if no endpoint reports it

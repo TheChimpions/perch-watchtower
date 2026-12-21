@@ -72,6 +72,11 @@ pub struct PersistedState {
     /// on every restart would leave the warning on its fallback for two days.
     #[serde(default)]
     pub bond_history: HashMap<String, crate::fillrate::FillHistory>,
+    /// Vote credit rate history behind `vote_credit_rate`. Losing it on a
+    /// restart would make whatever rate the validator earns afterwards the
+    /// baseline, so a restart during a bad spell would hide it.
+    #[serde(default)]
+    pub credit_rates: HashMap<String, crate::creditrate::CreditRateHistory>,
 }
 
 fn now_unix() -> u64 {
@@ -138,6 +143,7 @@ pub fn save(
         last_self_test_unix,
         last_digest_epoch,
         bond_history: progress.export_bond_history(),
+        credit_rates: progress.export_credit_rates(),
     };
 
     if let Some(parent) = path.parent() {
@@ -233,6 +239,7 @@ pub fn load(
 
     progress.import(parsed.validator_credits, parsed.cluster_slot);
     progress.import_bond_history(parsed.bond_history);
+    progress.import_credit_rates(parsed.credit_rates);
     disk.import(parsed.disk_history);
     blindness.restore(parsed.blind_incident_key, parsed.blind_announced);
 
@@ -240,7 +247,7 @@ pub fn load(
     info!(
         "restored {} check state(s) after {} of downtime; {firing} still firing",
         states.len(),
-        humantime::format_duration(Duration::from_secs(downtime.as_secs()))
+        crate::duration::format(Duration::from_secs(downtime.as_secs()))
     );
 
     Restored {
@@ -476,6 +483,63 @@ mod self_test_clock {
             restored.last_self_test_unix, 1_700_000_000,
             "a reboot must not reset the interval, or a box that restarts often never tests at all"
         );
+    }
+
+    /// The credit rate baseline is what a drop is measured against. A restart
+    /// that lost it would take the rate it found afterwards as normal.
+    #[test]
+    fn the_credit_rate_history_survives_a_restart() {
+        use crate::creditrate::{Assessment, CreditRateHistory, Params, Reading};
+        let d = tmpdir();
+        let path = d.join("state.json");
+        let p = Params {
+            window: Duration::from_secs(900),
+            baseline: Duration::from_secs(6 * 3600),
+            freeze_drop_percent: 20.0,
+            rebaseline_after: Duration::ZERO,
+        };
+        let observe = |h: &mut CreditRateHistory, minute: u64, credits: u64| {
+            let r = Reading {
+                slot: 480_000_000 + minute * 300,
+                credits,
+                stake_lamports: 73_000_000_000_000,
+                leader_slots: Some(0),
+            };
+            h.observe(1_800_000_000 + minute * 60, Some(r), &p)
+        };
+        let mut h = CreditRateHistory::default();
+        let mut credits = 1u64 << 40;
+        for minute in 0..120 {
+            credits += 3_600_000;
+            observe(&mut h, minute, credits);
+        }
+        let mut progress = Progress::default();
+        progress.import_credit_rates(HashMap::from([("mind".to_string(), h)]));
+        save(
+            &path,
+            &HashMap::new(),
+            &HashSet::new(),
+            &HashMap::new(),
+            &progress,
+            &DiskHistory::default(),
+            &BlindnessState::default(),
+            false,
+            0,
+            None,
+            Instant::now(),
+        )
+        .unwrap();
+
+        let mut restored = Progress::default();
+        load(&path, &mut restored, &mut DiskHistory::default(), &mut BlindnessState::default());
+        let mut h = restored.export_credit_rates().remove("mind").expect("history restored");
+        let mut last = Assessment::Idle;
+        for minute in 120..135 {
+            credits += 2_340_000;
+            last = observe(&mut h, minute, credits);
+        }
+        let Assessment::Measured { drop_percent, .. } = last else { panic!("{last:?}") };
+        assert!((drop_percent - 35.0).abs() < 1.0, "{drop_percent}");
     }
 
     /// A week of bond headroom is what the JPool runway is measured from; a

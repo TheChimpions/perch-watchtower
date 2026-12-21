@@ -475,7 +475,7 @@ async fn main() -> Result<()> {
 }
 
 struct ClusterWatch {
-    deadline: chrono::DateTime<chrono::Utc>,
+    deadline: jiff::Timestamp,
     watch: perch::restart::Watch,
     /// The validator log, when `[diagnose] log` names one.
     tail: Option<perch::restart::LogTail>,
@@ -491,7 +491,7 @@ struct Runtime {
     maintenance_healthy_streak: u32,
     /// Deadline of the window currently being tracked. A newly armed window
     /// resets the recovery watch rather than inheriting the last one's progress.
-    maintenance_window: Option<chrono::DateTime<chrono::Utc>>,
+    maintenance_window: Option<jiff::Timestamp>,
     /// Whether this window has yet seen the validator actually unhealthy.
     ///
     /// Without it, arming `auto` on a healthy validator satisfies the recovery
@@ -734,7 +734,7 @@ async fn run_cycle(
     // A standby that is not probing is not blind; it is deliberately not
     // looking. Treating it as visible keeps its own checks running normally.
     let visible = !run_cluster || usable >= config.quorum.min_definite;
-    let now_utc = chrono::Utc::now();
+    let now_utc = jiff::Timestamp::now();
     let silence = state::read_silence(config.silence.file.as_deref(), now_utc);
     let silenced = silence.suppresses_paging();
     if silenced {
@@ -971,6 +971,7 @@ async fn run_cycle(
         gossip: rt.gossip.nodes(),
         alerting,
         jpool_security_sol_per_1000: config.checks.jpool_bond.security_sol_per_1000,
+        credit_rates: &rt.progress.credit_rates(),
         snapshots: &snapshots,
         host_snapshots: &host_snapshots,
         firedancer_snapshots: &firedancer_snapshots,
@@ -1000,7 +1001,7 @@ async fn run_cycle(
             _ => false,
         },
         maintenance_until: {
-            let declared = silence.deadline().map_or(0, |d| d.timestamp().max(0) as u64);
+            let declared = silence.deadline().map_or(0, |d| d.as_second().max(0) as u64);
             match (&silence, rt.cluster_watch.as_ref()) {
                 // Held open past its deadline while the validator waits.
                 (state::Silence::ClusterRestart { deadline, .. }, Some(cw)) if cw.deadline == *deadline => {
@@ -1247,8 +1248,8 @@ async fn resolve_maintenance(
     notifier: &Notifier,
     rt: &mut Runtime,
     outcomes: &[checks::CheckOutcome],
-    deadline: chrono::DateTime<chrono::Utc>,
-    now_utc: chrono::DateTime<chrono::Utc>,
+    deadline: jiff::Timestamp,
+    now_utc: jiff::Timestamp,
 ) {
     let Some(path) = config.silence.file.as_deref() else {
         return;
@@ -1381,9 +1382,9 @@ async fn resolve_cluster_restart(
     rt: &mut Runtime,
     snapshots: &[Snapshot],
     outcomes: &[checks::CheckOutcome],
-    deadline: chrono::DateTime<chrono::Utc>,
+    deadline: jiff::Timestamp,
     phase: state::ClusterPhase,
-    now_utc: chrono::DateTime<chrono::Utc>,
+    now_utc: jiff::Timestamp,
 ) {
     use perch::restart::{Event, Local, LogTail, Watch, HALT_AFTER_SECS};
     use state::ClusterPhase;
@@ -1391,7 +1392,7 @@ async fn resolve_cluster_restart(
         return;
     };
     let name = &config.watchtower.name;
-    let deadline_text = deadline.format("%Y-%m-%d %H:%M UTC").to_string();
+    let deadline_text = deadline.strftime("%Y-%m-%d %H:%M UTC").to_string();
     let end_window = |rt: &mut Runtime| {
         let _ = std::fs::remove_file(path);
         rt.cluster_watch = None;
@@ -1454,7 +1455,7 @@ async fn resolve_cluster_restart(
         .map(|s| (s.endpoint.clone(), s.epoch_info.as_ref().map(|e| e.absolute_slot)))
         .collect();
     let (next, event) = cw.watch.observe(phase, &readings, local, unix_now());
-    let expired = cw.watch.expired(deadline.timestamp().max(0) as u64, unix_now());
+    let expired = cw.watch.expired(deadline.as_second().max(0) as u64, unix_now());
     let previous = phase;
     let phase = next;
 
@@ -1655,7 +1656,7 @@ async fn dispatch_check(
                     "{} has been inconclusive for {} even though the cluster is visible, so it \
                      cannot alert. Reason: {}",
                     outcome.id,
-                    humantime::format_duration(round_secs(p.inconclusive_for)),
+                    perch::duration::format(round_secs(p.inconclusive_for)),
                     outcome.verdict
                 ),
             }, peer_tag)
@@ -1716,7 +1717,7 @@ async fn dispatch_check(
             }
             body.push_str(&format!(
                 "\nUnhealthy for {}.",
-                humantime::format_duration(round_secs(p.unhealthy_for))
+                perch::duration::format(round_secs(p.unhealthy_for))
             ));
 
             let symptoms = inhibit::symptoms_of(&outcome.id, suppressed, all_outcomes);
@@ -1788,7 +1789,7 @@ async fn dispatch_check(
                     title: format!("Resolved: {}", outcome.title),
                     body: format!(
                         "Recovered after {}.",
-                        humantime::format_duration(round_secs(p.incident_duration))
+                        perch::duration::format(round_secs(p.incident_duration))
                     ),
                 }, peer_tag)
                 .await;
@@ -1930,7 +1931,7 @@ async fn handle_blindness(
                      possible until this clears. Not paging yet: this is usually provider \
                      flakiness and usually resolves on its own.",
                     config.quorum.min_definite,
-                    humantime::format_duration(round_secs(blind_for))
+                    perch::duration::format(round_secs(blind_for))
                 ),
             }
         }
@@ -1946,7 +1947,7 @@ async fn handle_blindness(
                      longer plausibly transient, and a real validator problem could be hidden \
                      behind it. Check the monitoring host's network and the configured RPC \
                      providers.",
-                    humantime::format_duration(round_secs(blind_for))
+                    perch::duration::format(round_secs(blind_for))
                 ),
             }
         }
@@ -1961,7 +1962,7 @@ async fn handle_blindness(
                 title: "Watchtower visibility restored".into(),
                 body: format!(
                     "RPC visibility restored after {}.",
-                    humantime::format_duration(round_secs(blind_for))
+                    perch::duration::format(round_secs(blind_for))
                 ),
             }
         }
@@ -2213,7 +2214,7 @@ async fn maybe_report_endpoints(
     rt.endpoint_health.clear();
 }
 
-/// `humantime` renders sub-second precision that nobody reading an alert wants.
+/// Sub-second precision is nothing anybody reading an alert wants.
 fn round_secs(d: Duration) -> Duration {
     Duration::from_secs(d.as_secs())
 }

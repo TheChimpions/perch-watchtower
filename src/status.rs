@@ -68,7 +68,7 @@ impl Style {
 }
 
 fn secs(d: Duration) -> String {
-    humantime::format_duration(Duration::from_secs(d.as_secs())).to_string()
+    crate::duration::format(Duration::from_secs(d.as_secs())).to_string()
 }
 
 pub async fn run(
@@ -482,7 +482,7 @@ fn print_firedancers(s: &Style, snapshots: &[crate::firedancer::Snapshot], confi
         }
         if let Some(boot) = m.boot_time_unix.filter(|b| *b <= now_unix) {
             let up = std::time::Duration::from_secs((now_unix - boot) / 60 * 60);
-            detail.push_str(&format!(", up {}", humantime::format_duration(up)));
+            detail.push_str(&format!(", up {}", crate::duration::format(up)));
         }
         println!("  {} {}  {}", marker, snap.host, s.dim(&detail));
         if let Some(used) = used {
@@ -683,7 +683,7 @@ fn print_checks(
 
 fn print_footer(s: &Style, config: &Config, state_path: &Path, restored: &persist::Restored) {
     match config.silence.file.as_deref() {
-        Some(path) if state::silence_active(Some(path), chrono::Utc::now()) => {
+        Some(path) if state::silence_active(Some(path), jiff::Timestamp::now()) => {
             let until = std::fs::read_to_string(path).unwrap_or_default();
             let until = until.trim();
             let detail = if until.is_empty() {

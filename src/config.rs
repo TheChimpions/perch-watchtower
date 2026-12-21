@@ -130,7 +130,7 @@ pub struct ContextConfig {
     /// listing per alert burst, and nothing at all when things are quiet.
     #[serde(default = "yes")]
     pub enabled: bool,
-    #[serde(with = "humantime_serde", default = "default_context_ttl")]
+    #[serde(with = "crate::duration", default = "default_context_ttl")]
     pub cache_for: Duration,
 }
 
@@ -160,7 +160,7 @@ pub struct DiagnoseConfig {
     #[serde(default)]
     pub log: Option<PathBuf>,
     /// How far back to look. Widened automatically to cover a longer incident.
-    #[serde(with = "humantime_serde", default = "default_diagnose_lookback")]
+    #[serde(with = "crate::duration", default = "default_diagnose_lookback")]
     pub lookback: Duration,
     /// Cap on how much of the log tail a single diagnosis may read.
     #[serde(default = "default_diagnose_max_scan_mb")]
@@ -203,11 +203,11 @@ pub struct Watchtower {
     /// Prefixed to every notification so you can tell fleets apart.
     #[serde(default = "default_name")]
     pub name: String,
-    #[serde(with = "humantime_serde", default = "default_interval")]
+    #[serde(with = "crate::duration", default = "default_interval")]
     pub interval: Duration,
     /// Periodic Telegram digest of per-endpoint reliability, so you can see
     /// which provider is generating the noise instead of guessing. Zero disables.
-    #[serde(with = "humantime_serde", default = "default_endpoint_report")]
+    #[serde(with = "crate::duration", default = "default_endpoint_report")]
     pub endpoint_report_interval: Duration,
     /// Pin the cluster: "mainnet-beta", "testnet", "devnet", or a raw genesis
     /// hash. Checked against every endpoint at startup.
@@ -354,7 +354,7 @@ impl Default for Watchtower {
 pub struct EndpointConfig {
     pub name: String,
     pub url: String,
-    #[serde(with = "humantime_serde", default = "default_timeout")]
+    #[serde(with = "crate::duration", default = "default_timeout")]
     pub timeout: Duration,
     /// Retries *within* one cycle. Most transient blips die here and are never
     /// seen by the alerting logic at all.
@@ -393,7 +393,7 @@ pub struct HostConfig {
     /// instead of two describing the same event.
     #[serde(default)]
     pub validator: Option<String>,
-    #[serde(with = "humantime_serde", default = "default_host_timeout")]
+    #[serde(with = "crate::duration", default = "default_host_timeout")]
     pub timeout: Duration,
     #[serde(default = "default_host_attempts")]
     pub attempts: u32,
@@ -631,13 +631,13 @@ pub struct Peering {
     pub alerting: Alerting,
     /// A peer that has not completed a cycle within this long is not live, even
     /// if its port still answers.
-    #[serde(with = "humantime_serde", default = "default_stale_after")]
+    #[serde(with = "crate::duration", default = "default_stale_after")]
     pub stale_after: Duration,
     /// How long a higher-priority peer must be down before this instance takes
     /// over alerting. Stops a brief blip from causing a handoff.
-    #[serde(with = "humantime_serde", default = "default_takeover_after")]
+    #[serde(with = "crate::duration", default = "default_takeover_after")]
     pub takeover_after: Duration,
-    #[serde(with = "humantime_serde", default = "default_peer_timeout")]
+    #[serde(with = "crate::duration", default = "default_peer_timeout")]
     pub timeout: Duration,
 }
 
@@ -742,12 +742,12 @@ impl Default for Quorum {
 pub struct Blindness {
     /// Being unable to see the network is itself worth knowing about -- quietly
     /// at first...
-    #[serde(with = "humantime_serde", default = "default_blind_notify")]
+    #[serde(with = "crate::duration", default = "default_blind_notify")]
     pub notify_after: Duration,
     /// ...and eventually worth waking up for, because sustained total blindness
     /// could be hiding a real outage. Long enough that ordinary provider
     /// flakiness never reaches it.
-    #[serde(with = "humantime_serde", default = "default_blind_page")]
+    #[serde(with = "crate::duration", default = "default_blind_page")]
     pub page_after: Duration,
 }
 
@@ -827,14 +827,14 @@ pub struct CheckConfig {
     /// The check must stay confirmed-unhealthy continuously for this long before
     /// it fires. This is wall-clock, not a cycle count, so it keeps its meaning
     /// if the interval changes or cycles are skipped while blind.
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub pending_for: Duration,
     /// Consecutive confirmed-healthy cycles required to resolve. >1 damps flapping.
     #[serde(default = "default_clear_after")]
     pub clear_after: u32,
     pub severity: Severity,
     /// Suppress re-firing the same alert more often than this.
-    #[serde(with = "humantime_serde", default = "default_renotify")]
+    #[serde(with = "crate::duration", default = "default_renotify")]
     pub renotify_after: Duration,
 }
 
@@ -919,6 +919,68 @@ fn default_min_leader_slots() -> u64 {
     40
 }
 
+/// Vote credits earned per slot per staked SOL, against the validator's own
+/// baseline. See `creditrate`.
+#[derive(Debug, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct VoteCreditRateCheckConfig {
+    /// `severity` here is the paging band. The warning band is always `notify`.
+    #[serde(flatten)]
+    pub base: CheckConfig,
+    /// Telegram when the rate is this far below the baseline...
+    #[serde(default = "default_credit_warn_drop")]
+    pub warn_drop_percent: f64,
+    /// ...PagerDuty when it is this far below.
+    #[serde(default = "default_credit_page_drop")]
+    pub page_drop_percent: f64,
+    /// The recent rate is the median over this long. Shorter reacts sooner and
+    /// is noisier; it must hold several cycles.
+    #[serde(with = "crate::duration", default = "default_credit_window")]
+    pub window: Duration,
+    /// The baseline is the median over this long before the window.
+    #[serde(with = "crate::duration", default = "default_credit_baseline")]
+    pub baseline: Duration,
+    /// A drop that has been reported for this long is accepted as the new
+    /// normal, so a lasting change in what the cluster pays cannot alert for
+    /// ever. Zero never accepts one.
+    #[serde(with = "crate::duration", default = "default_credit_rebaseline")]
+    pub rebaseline_after: Duration,
+}
+
+fn default_credit_warn_drop() -> f64 {
+    20.0
+}
+fn default_credit_page_drop() -> f64 {
+    30.0
+}
+fn default_credit_window() -> Duration {
+    d(15 * 60)
+}
+fn default_credit_baseline() -> Duration {
+    d(6 * 3600)
+}
+fn default_credit_rebaseline() -> Duration {
+    d(24 * 3600)
+}
+
+fn default_vote_credit_rate() -> VoteCreditRateCheckConfig {
+    VoteCreditRateCheckConfig {
+        // The median takes half the window to move, so this fires about
+        // twenty minutes into a drop. A slow rate costs rewards, not the
+        // validator; repeating it every half hour through a long one is noise.
+        base: CheckConfig {
+            clear_after: 3,
+            renotify_after: d(2 * 3600),
+            ..CheckConfig::new(d(10 * 60), Severity::Page)
+        },
+        warn_drop_percent: default_credit_warn_drop(),
+        page_drop_percent: default_credit_page_drop(),
+        window: default_credit_window(),
+        baseline: default_credit_baseline(),
+        rebaseline_after: default_credit_rebaseline(),
+    }
+}
+
 #[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct DiskSpaceCheckConfig {
@@ -956,23 +1018,23 @@ pub struct DiskFillCheckConfig {
     #[serde(flatten)]
     pub base: CheckConfig,
     /// Telegram when projected to fill within this long...
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub warn_within: Duration,
     /// ...PagerDuty within this.
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub page_within: Duration,
     /// Refuse to project from less history than this. Free space on a validator
     /// is a sawtooth, and a short window would routinely predict the disk
     /// filling in minutes.
-    #[serde(with = "humantime_serde", default = "default_min_history")]
+    #[serde(with = "crate::duration", default = "default_min_history")]
     pub min_history: Duration,
     #[serde(default = "default_min_samples")]
     pub min_samples: usize,
     /// How far back the slope is fitted over.
-    #[serde(with = "humantime_serde", default = "default_fill_window")]
+    #[serde(with = "crate::duration", default = "default_fill_window")]
     pub window: Duration,
     /// History is thinned to at most one sample per this interval.
-    #[serde(with = "humantime_serde", default = "default_sample_every")]
+    #[serde(with = "crate::duration", default = "default_sample_every")]
     pub sample_every: Duration,
 }
 
@@ -1017,6 +1079,8 @@ pub struct Checks {
     pub vote_lag: LagCheckConfig,
     #[serde(default = "default_vote_stalled")]
     pub vote_stalled: CheckConfig,
+    #[serde(default = "default_vote_credit_rate")]
+    pub vote_credit_rate: VoteCreditRateCheckConfig,
     #[serde(default = "default_vote_admission")]
     pub vote_admission: VoteAdmissionCheckConfig,
     #[serde(default = "default_commission")]
@@ -1109,7 +1173,7 @@ pub struct FiredancerTileCheckConfig {
     pub base: CheckConfig,
     /// How far a running tile's heartbeat may trail the freshest one on the
     /// same page before the tile counts as stalled.
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub stale_after: Duration,
 }
 
@@ -1290,7 +1354,7 @@ pub struct SfdpCheckConfig {
     pub base: CheckConfig,
     /// How often to re-fetch the schedule. Once per epoch would notice a
     /// mid-epoch announcement up to two days late. Floored at 5m.
-    #[serde(with = "humantime_serde", default = "default_sfdp_poll")]
+    #[serde(with = "crate::duration", default = "default_sfdp_poll")]
     pub poll_interval: Duration,
     /// Telegram note whenever the published schedule changes, affected or not.
     /// Every box on a cluster sees the same schedule, so enable on one.
@@ -1335,7 +1399,7 @@ pub struct VaultInvoiceCheckConfig {
     pub removal_at: u32,
     /// How often each endpoint is asked. Invoices arrive once an epoch.
     /// Floored at 1m.
-    #[serde(with = "humantime_serde", default = "default_pool_poll")]
+    #[serde(with = "crate::duration", default = "default_pool_poll")]
     pub poll_interval: Duration,
 }
 
@@ -1354,7 +1418,7 @@ pub struct JpoolBondCheckConfig {
     /// Telegram when the bond's headroom over the security requirement will
     /// run out within this long, measured from its own history: claims each
     /// epoch draw it down, and growing pool stake raises the requirement.
-    #[serde(with = "humantime_serde", default = "default_jpool_warn_runway")]
+    #[serde(with = "crate::duration", default = "default_jpool_warn_runway")]
     pub warn_runway: Duration,
     /// Until there is enough history to measure that (about two days), Telegram
     /// when the bond covers the security requirement by less than this multiple.
@@ -1370,7 +1434,7 @@ pub struct JpoolBondCheckConfig {
     #[serde(default)]
     pub announce_drawdowns: bool,
     /// How often each endpoint is asked. Claims land once an epoch. Floored at 1m.
-    #[serde(with = "humantime_serde", default = "default_pool_poll")]
+    #[serde(with = "crate::duration", default = "default_pool_poll")]
     pub poll_interval: Duration,
 }
 
@@ -1481,6 +1545,7 @@ impl Default for Checks {
             vote_account_missing: default_missing(),
             vote_lag: default_vote_lag(),
             vote_stalled: default_vote_stalled(),
+            vote_credit_rate: default_vote_credit_rate(),
             vote_admission: default_vote_admission(),
             commission_changed: default_commission(),
             sfdp_version: default_sfdp_version(),
@@ -1530,7 +1595,7 @@ pub struct Notify {
 pub struct SelfTestConfig {
     #[serde(default = "yes")]
     pub enabled: bool,
-    #[serde(with = "humantime_serde", default = "default_self_test_interval")]
+    #[serde(with = "crate::duration", default = "default_self_test_interval")]
     pub interval: Duration,
 }
 
@@ -1940,6 +2005,24 @@ impl Config {
             );
         }
 
+        let cr = &self.checks.vote_credit_rate;
+        if !(cr.warn_drop_percent > 0.0 && cr.warn_drop_percent < 100.0) {
+            bail!("checks.vote_credit_rate.warn_drop_percent must be between 0 and 100");
+        }
+        if cr.page_drop_percent < cr.warn_drop_percent || cr.page_drop_percent > 100.0 {
+            bail!("checks.vote_credit_rate.page_drop_percent must be >= warn_drop_percent and <= 100");
+        }
+        let cycles = crate::creditrate::MIN_RECENT_SAMPLES as u32;
+        if cr.base.enabled && cr.window < self.watchtower.interval * cycles {
+            bail!(
+                "checks.vote_credit_rate.window must be at least {cycles} times watchtower.interval; \
+                 a median over fewer cycles is noise"
+            );
+        }
+        if cr.baseline < cr.window {
+            bail!("checks.vote_credit_rate.baseline must be >= window");
+        }
+
         let ds = &self.checks.disk_space;
         if ds.page_free_gb > ds.warn_free_gb {
             bail!("checks.disk_space.page_free_gb must be <= warn_free_gb");
@@ -2344,6 +2427,55 @@ identity = "GdnSLrSSVBmCSxCC6Vy3KwkRRLAXhsFpqNHnHHTHHHvv"
              warn_free_gb=100.0\npage_free_gb=40.0\nmax_floor_percent=150.0\n"
         );
         assert!(Config::parse(&src).is_err());
+    }
+
+    #[test]
+    fn the_credit_rate_check_is_on_by_default() {
+        let c = Config::parse(MINIMAL).unwrap();
+        let cr = &c.checks.vote_credit_rate;
+        assert!(cr.base.enabled);
+        assert_eq!((cr.warn_drop_percent, cr.page_drop_percent), (20.0, 30.0));
+        assert_eq!((cr.window, cr.baseline, cr.rebaseline_after), (d(900), d(6 * 3600), d(24 * 3600)));
+    }
+
+    #[test]
+    fn a_credit_rate_section_needs_only_what_it_changes() {
+        let src = format!(
+            "{MINIMAL}\n[checks.vote_credit_rate]\npending_for=\"5m\"\nseverity=\"notify\"\n\
+             warn_drop_percent=15\n"
+        );
+        let c = Config::parse(&src).unwrap();
+        let cr = &c.checks.vote_credit_rate;
+        assert_eq!((cr.warn_drop_percent, cr.page_drop_percent), (15.0, 30.0));
+        assert_eq!(cr.base.severity, Severity::Notify);
+    }
+
+    #[test]
+    fn rejects_credit_rate_thresholds_that_cannot_work() {
+        for bad in [
+            // The page would fire before the warning.
+            "warn_drop_percent=40\npage_drop_percent=30\n",
+            "warn_drop_percent=0\n",
+            "page_drop_percent=120\n",
+            // Two cycles at the default interval: a median of two is noise.
+            "window=\"2m\"\n",
+            "window=\"1h\"\nbaseline=\"30m\"\n",
+        ] {
+            let src = format!(
+                "{MINIMAL}\n[checks.vote_credit_rate]\npending_for=\"10m\"\nseverity=\"page\"\n{bad}"
+            );
+            assert!(Config::parse(&src).is_err(), "should reject: {bad}");
+        }
+    }
+
+    /// Switched off, its window is not held against the interval.
+    #[test]
+    fn a_disabled_credit_rate_check_does_not_constrain_the_interval() {
+        let src = format!(
+            "{MINIMAL}\n[checks.vote_credit_rate]\nenabled=false\npending_for=\"10m\"\n\
+             severity=\"page\"\nwindow=\"2m\"\n"
+        );
+        assert!(Config::parse(&src).is_ok());
     }
 
     #[test]

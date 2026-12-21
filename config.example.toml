@@ -1,6 +1,6 @@
 # perch configuration.
 #
-# Every duration is humantime ("30s", "4m", "2h"). Secrets may be written as
+# Every duration is a number and a unit ("30s", "4m", "2h", "1h 30m"). Secrets may be written as
 # "env:VAR_NAME" to keep this file safe to commit.
 
 [watchtower]
@@ -383,6 +383,40 @@ pending_for = "5m"
 clear_after = 2
 severity = "page"
 renotify_after = "30m"
+
+# Voting, landing, but late: how fast the validator earns vote credits against
+# its own recent past. `vote_lag` and `vote_stalled` both stay healthy when
+# votes arrive a little late on a poor network path, and the credits are where
+# it shows: on 2026-12-20 a validator moved onto a badly routed link kept its
+# last vote within a few slots of the tip and earned 35% less for seventeen
+# hours.
+#
+# The rate is credits per slot per staked SOL, so a change of stake does not
+# move it, and cycles in which the validator led are left out, because the
+# credits for a leader slot dwarf the rest. No extra RPC calls. It needs 45
+# minutes of history before it has an opinion, and it does not judge a
+# validator large enough to lead in most cycles (roughly 1% of stake and up).
+[checks.vote_credit_rate]
+enabled = true
+pending_for = "10m"
+clear_after = 3
+# The paging band. The warning band is always Telegram.
+severity = "page"
+renotify_after = "2h"
+# Percent below the baseline. What the whole cluster earns moves too -- up to
+# 18% for half an hour in a month of mainnet history -- and this check cannot
+# tell that from the validator's own trouble, so do not warn much lower.
+warn_drop_percent = 20
+page_drop_percent = 30
+# The recent rate is the median over `window`; the baseline is the median over
+# `baseline` before it. The baseline stops learning while the rate is down, so
+# a long drop does not become normal and clear itself.
+window = "15m"
+baseline = "6h"
+# A drop still there after this long is accepted as the new normal, so a
+# lasting change in what the cluster pays cannot alert for ever. "0s" never
+# accepts one.
+rebaseline_after = "24h"
 
 # The vote account is the balance that matters: under Alpenglow votes are not
 # transactions, so the identity pays for nothing that keeps a validator voting

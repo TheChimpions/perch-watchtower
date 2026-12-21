@@ -44,8 +44,9 @@ A delinquent validator is necessarily also a validator whose last vote is stale 
 
 ```
 cluster_stalled       inhibits  every validator vote/lag check, node_behind
-vote_account_missing  inhibits  vote_delinquent, vote_lag, vote_stalled, its own node_behind
-vote_delinquent       inhibits  vote_lag, vote_stalled, its own node_behind
+vote_account_missing  inhibits  vote_delinquent, vote_lag, vote_stalled, vote_credit_rate, its own node_behind
+vote_delinquent       inhibits  vote_lag, vote_stalled, vote_credit_rate, its own node_behind
+vote_lag              inhibits  vote_credit_rate
 ```
 
 "Its own node_behind" is the validator's local RPC: the endpoint whose node answers as that validator's identity, or, when it cannot answer, a loopback endpoint on the host that declares the validator. On 2026-10-23 chimpions-mainnet's local RPC was down for its whole restart and paged next to the delinquency it was part of.

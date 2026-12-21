@@ -240,6 +240,8 @@ pub struct CycleReport<'a> {
     pub alerting: crate::config::Alerting,
     /// `checks.jpool_bond.security_sol_per_1000`, to export the requirement.
     pub jpool_security_sol_per_1000: f64,
+    /// Identity -> `(recent, baseline)` vote credits per slot per staked SOL.
+    pub credit_rates: &'a HashMap<String, (Option<f64>, Option<f64>)>,
 }
 
 pub fn render(r: &CycleReport<'_>) -> String {
@@ -603,6 +605,16 @@ pub fn render(r: &CycleReport<'_>) -> String {
         "gauge",
     );
     e.metric(
+        "perch_validator_credit_rate",
+        "Vote credits earned per slot per staked SOL outside the validator's own leader slots, median over the recent window",
+        "gauge",
+    );
+    e.metric(
+        "perch_validator_credit_rate_baseline",
+        "The same rate over the baseline window before it; vote_credit_rate compares the two",
+        "gauge",
+    );
+    e.metric(
         "perch_validator_delinquent",
         "1 when any endpoint reported the validator delinquent",
         "gauge",
@@ -729,6 +741,14 @@ pub fn render(r: &CycleReport<'_>) -> String {
             .max()
         {
             e.value("perch_validator_credits", &labels, v as f64);
+        }
+        if let Some((recent, baseline)) = r.credit_rates.get(identity) {
+            if let Some(v) = recent {
+                e.value("perch_validator_credit_rate", &labels, *v);
+            }
+            if let Some(v) = baseline {
+                e.value("perch_validator_credit_rate_baseline", &labels, *v);
+            }
         }
         let delinquent = infos.iter().any(|o| {
             matches!(o, crate::snapshot::ValidatorObservation::Delinquent(_))
@@ -1170,6 +1190,7 @@ mod notify_metrics {
             gossip: &NO_GOSSIP,
             alerting: crate::config::Alerting::Always,
             jpool_security_sol_per_1000: 0.5,
+            credit_rates: &HashMap::new(),
         })
     }
 
@@ -1213,6 +1234,15 @@ mod version_metric {
         labels: &HashMap<String, String>,
         gossip: &HashMap<String, crate::sfdp::GossipNode>,
     ) -> String {
+        render_rates(snaps, labels, gossip, &HashMap::new())
+    }
+
+    fn render_rates(
+        snaps: &[Snapshot],
+        labels: &HashMap<String, String>,
+        gossip: &HashMap<String, crate::sfdp::GossipNode>,
+        credit_rates: &HashMap<String, (Option<f64>, Option<f64>)>,
+    ) -> String {
         let disk = DiskHistory::default();
         let (states, health, suppressed) = (HashMap::new(), HashMap::new(), HashMap::new());
         render(&CycleReport {
@@ -1242,6 +1272,7 @@ mod version_metric {
             gossip,
             alerting: crate::config::Alerting::Always,
             jpool_security_sol_per_1000: 0.5,
+            credit_rates,
         })
     }
 
@@ -1249,6 +1280,41 @@ mod version_metric {
         let mut s = Snapshot::empty_for_test(endpoint);
         s.version = version;
         s
+    }
+
+    /// An endpoint that answered about the validator this cycle.
+    fn observed(identity: &str) -> Snapshot {
+        let mut s = Snapshot::empty_for_test("a");
+        s.validators.insert(identity.into(), crate::snapshot::ValidatorObservation::Absent);
+        s
+    }
+
+    /// The two numbers `vote_credit_rate` compares, so a dashboard can show
+    /// the drop the alert is about.
+    #[test]
+    fn the_credit_rate_and_its_baseline_are_exported() {
+        let labels = HashMap::from([("MindIdentity".to_string(), "mind-main".to_string())]);
+        let rates = HashMap::from([("MindIdentity".to_string(), (Some(0.1072), Some(0.165)))]);
+        let out = render_rates(&[observed("MindIdentity")], &labels, &NO_GOSSIP, &rates);
+        assert!(
+            out.contains(r#"perch_validator_credit_rate{identity="MindIdentity",validator="mind-main"} 0.1072"#),
+            "got:\n{out}"
+        );
+        assert!(
+            out.contains(r#"perch_validator_credit_rate_baseline{identity="MindIdentity",validator="mind-main"} 0.165"#),
+            "got:\n{out}"
+        );
+    }
+
+    /// Until there is enough history a value would be a guess, so there is none.
+    #[test]
+    fn a_credit_rate_not_yet_measured_is_not_exported() {
+        let labels = HashMap::from([("MindIdentity".to_string(), "mind-main".to_string())]);
+        let rates = HashMap::from([("MindIdentity".to_string(), (None, None))]);
+        let out = render_rates(&[observed("MindIdentity")], &labels, &NO_GOSSIP, &rates);
+        assert!(out.contains("# TYPE perch_validator_credit_rate gauge"), "got:\n{out}");
+        assert!(!out.contains("perch_validator_credit_rate{"), "got:\n{out}");
+        assert!(!out.contains("perch_validator_credit_rate_baseline{"), "got:\n{out}");
     }
 
     #[test]
@@ -1344,6 +1410,7 @@ mod peer_windows {
             notify: NotifyCounts::default(), maintenance_streak: 0, maintenance_awaiting_work: false,
             watchtower_name: "hub", solana_cluster: "unpinned", validator_labels: &HashMap::new(), gossip: &HashMap::new(), alerting: crate::config::Alerting::Peers,
             jpool_security_sol_per_1000: 0.5,
+            credit_rates: &HashMap::new(),
         })
     }
 
@@ -1397,6 +1464,7 @@ mod build_identity {
             notify: NotifyCounts::default(), maintenance_streak: 0, maintenance_awaiting_work: false,
             watchtower_name: "t", solana_cluster: "unpinned", validator_labels: &HashMap::new(), gossip: &HashMap::new(), alerting: crate::config::Alerting::Always,
             jpool_security_sol_per_1000: 0.5,
+            credit_rates: &HashMap::new(),
         });
         let expected = format!(
             r#"perch_build_info{{version="{}",commit="{}"}} 1"#,
@@ -1449,6 +1517,7 @@ mod alpenglow_metrics {
             gossip: &NO_GOSSIP,
             alerting: crate::config::Alerting::Always,
             jpool_security_sol_per_1000: 0.5,
+            credit_rates: &HashMap::new(),
         })
     }
 

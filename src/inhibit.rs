@@ -28,14 +28,28 @@ const RULES: &[(&str, &[&str])] = &[
             "vote_account_missing",
             "vote_lag",
             "vote_stalled",
+            "vote_credit_rate_critical",
+            "vote_credit_rate_warn",
             "node_behind",
         ],
     ),
     (
         "vote_account_missing",
-        &["vote_delinquent", "vote_lag", "vote_stalled"],
+        &[
+            "vote_delinquent",
+            "vote_lag",
+            "vote_stalled",
+            "vote_credit_rate_critical",
+            "vote_credit_rate_warn",
+        ],
     ),
-    ("vote_delinquent", &["vote_lag", "vote_stalled"]),
+    (
+        "vote_delinquent",
+        &["vote_lag", "vote_stalled", "vote_credit_rate_critical", "vote_credit_rate_warn"],
+    ),
+    // Votes that are far behind the tip earn less; the lag is the news. The
+    // credit rate is for the case where the lag looks fine.
+    ("vote_lag", &["vote_credit_rate_critical", "vote_credit_rate_warn"]),
     // Deliberately absent: vote_admission_critical inhibiting delinquency. It
     // is about the *next* boundary, so while it fires the validator is still
     // admitted to the current epoch, and a delinquency now is a different
@@ -295,6 +309,27 @@ mod tests {
 
     fn bad(id: &str) -> CheckOutcome {
         outcome(id, Verdict::unhealthy(format!("{id} is bad")))
+    }
+
+    /// Late votes earn less. When the lag itself is over its threshold that
+    /// is the page; the credit rate is for the lag that looks fine.
+    #[test]
+    fn a_vote_lag_explains_a_low_credit_rate() {
+        let outcomes = vec![
+            bad("vote_lag:mind-main"),
+            bad("vote_credit_rate_critical:mind-main"),
+            bad("vote_credit_rate_warn:fox-main"),
+        ];
+        let s = compute(&outcomes);
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert!(s.contains_key("vote_credit_rate_critical:mind-main"));
+    }
+
+    /// 2026-12-20: nothing else was wrong with mind-main, so nothing may mute it.
+    #[test]
+    fn a_low_credit_rate_alone_is_not_inhibited() {
+        let s = compute(&[bad("vote_credit_rate_critical:mind-main")]);
+        assert!(s.is_empty(), "{s:?}");
     }
 
     #[test]

@@ -49,6 +49,8 @@ pub struct Progress {
     /// JPool bond headroom over the security requirement, per identity, in
     /// lamports, so the bond warning can say how long is left.
     bond_history: HashMap<String, crate::fillrate::FillHistory>,
+    /// Vote credit rate history per identity, for `vote_credit_rate`.
+    credit_rates: HashMap<String, crate::creditrate::CreditRateHistory>,
 }
 
 fn unix_now() -> u64 {
@@ -97,6 +99,21 @@ impl Progress {
     pub fn rebaseline_after_cluster_restart(&mut self) {
         self.cluster_slot = None;
         self.validator_credits.clear();
+        self.credit_rates.clear();
+    }
+
+    pub fn export_credit_rates(&self) -> HashMap<String, crate::creditrate::CreditRateHistory> {
+        self.credit_rates.clone()
+    }
+
+    pub fn import_credit_rates(&mut self, h: HashMap<String, crate::creditrate::CreditRateHistory>) {
+        self.credit_rates = h;
+    }
+
+    /// Identity -> `(recent, baseline)` credits per slot per staked SOL, where
+    /// each has enough samples behind it.
+    pub fn credit_rates(&self) -> HashMap<String, (Option<f64>, Option<f64>)> {
+        self.credit_rates.iter().map(|(id, h)| (id.clone(), h.rates())).collect()
     }
 
     pub fn export_bond_history(&self) -> HashMap<String, crate::fillrate::FillHistory> {
@@ -168,6 +185,88 @@ impl Progress {
             Some(previous),
         )
     }
+}
+
+/// The validator's credits, and the slot, stake and leader slots that go with
+/// them, from the one endpoint that has seen the most. Taken together from a
+/// single endpoint so the credits and the slot describe the same moment; the
+/// highest across endpoints of each would pair one endpoint's credits with
+/// another's slot.
+fn credit_reading(
+    snapshots: &[Snapshot],
+    stale: &HashMap<String, u64>,
+    identity: &str,
+) -> Option<crate::creditrate::Reading> {
+    snapshots
+        .iter()
+        .filter(|s| !stale.contains_key(&s.endpoint))
+        .filter_map(|s| {
+            let info = s.validators.get(identity)?.info()?;
+            let credits = info.total_credits();
+            // Zero is a vote account with no credit history, not a reading.
+            (credits > 0).then_some(())?;
+            Some(crate::creditrate::Reading {
+                slot: s.epoch_info.as_ref()?.absolute_slot,
+                credits,
+                stake_lamports: info.activated_stake,
+                leader_slots: s.block_production.get(identity).map(|b| b.leader_slots),
+            })
+        })
+        .max_by_key(|r| (r.credits, r.slot))
+}
+
+/// The two bands of `vote_credit_rate`, which never overlap: a drop past the
+/// paging threshold is the critical check's alone.
+fn credit_rate_outcomes(
+    who: &str,
+    cr: &crate::config::VoteCreditRateCheckConfig,
+    assessment: crate::creditrate::Assessment,
+) -> Vec<CheckOutcome> {
+    use crate::creditrate::Assessment;
+    let window = humantime::format_duration(cr.window);
+    [
+        ("critical", cr.page_drop_percent, None, cr.base.severity),
+        ("warn", cr.warn_drop_percent, Some(cr.page_drop_percent), Severity::Notify),
+    ]
+    .into_iter()
+    .map(|(suffix, floor, ceiling, severity)| {
+        let mut cfg = cr.base.clone();
+        cfg.severity = severity;
+        let verdict = match assessment {
+            Assessment::Warming { have, need } => Verdict::unknown(format!(
+                "establishing {who} vote credit rate baseline ({have} of {need} samples)"
+            )),
+            // Not measurable is not unobservable: the validator is earning
+            // nothing, which `vote_stalled` reports, or it leads too often
+            // for the steady rate to be told apart.
+            Assessment::Idle => Verdict::Healthy,
+            Assessment::Measured { recent, baseline, drop_percent } => {
+                let above = drop_percent >= floor;
+                let below = ceiling.map(|c| drop_percent < c).unwrap_or(true);
+                if above && below {
+                    Verdict::unhealthy(format!(
+                        "{who} is earning {drop_percent:.0}% fewer vote credits than its own \
+                         baseline: {recent:.4} per slot per staked SOL over the last {window}, \
+                         against {baseline:.4} before (threshold {floor:.0}%). It is voting, but \
+                         its votes are arriving late or not being counted; check the network path"
+                    ))
+                } else {
+                    Verdict::Healthy
+                }
+            }
+        };
+        let (verdict, tally) = aggregate(&[("derived".into(), verdict)], 1);
+        CheckOutcome {
+            id: format!("vote_credit_rate_{suffix}:{who}"),
+            title: format!("{who} is earning fewer vote credits"),
+            cfg,
+            warming_up: matches!(&verdict, Verdict::Unknown(r) if r.contains("baseline")),
+            verdict,
+            tally,
+            owner: None,
+        }
+    })
+    .collect()
 }
 
 /// Highest definite value any endpoint reported, or `None` if none did.
@@ -386,6 +485,22 @@ pub fn evaluate(
                 tally,
                 owner: None,
             });
+        }
+
+        if c.vote_credit_rate.base.enabled {
+            let cr = &c.vote_credit_rate;
+            let params = crate::creditrate::Params {
+                window: cr.window,
+                baseline: cr.baseline,
+                freeze_drop_percent: cr.warn_drop_percent,
+                rebaseline_after: cr.rebaseline_after,
+            };
+            let assessment = progress.credit_rates.entry(identity.clone()).or_default().observe(
+                unix_now(),
+                credit_reading(snapshots, &stale, &identity),
+                &params,
+            );
+            out.extend(credit_rate_outcomes(&who, cr, assessment));
         }
 
         if c.skip_rate.base.enabled {
@@ -1817,6 +1932,9 @@ pub fn still_configured(id: &str, config: &Config) -> bool {
                     })
                 })
         }
+        "vote_credit_rate_critical" | "vote_credit_rate_warn" => {
+            c.vote_credit_rate.base.enabled && validator(subject)
+        }
         "skip_rate_critical" | "skip_rate_warn" => c.skip_rate.base.enabled && validator(subject),
         "sfdp_version_critical" | "sfdp_version_warn" => c.sfdp_version.base.enabled && validator(subject),
         "vault_invoices_critical" | "vault_invoices_warn" => {
@@ -2522,7 +2640,7 @@ mod tests {
             out.extend(evaluate_peers(&[peer_status("hub", false, None)], &snaps, &c, Duration::from_secs(300), &HashMap::new(), 0));
             // Exact on purpose: a new check kind changes this count, and whoever
             // adds it must also teach still_configured about it.
-            assert_eq!(out.len(), 19, "check kinds changed: update still_configured, then this count");
+            assert_eq!(out.len(), 21, "check kinds changed: update still_configured, then this count");
             for o in &out {
                 assert!(still_configured(&o.id, &c), "{} is produced but would be retired", o.id);
             }
@@ -3876,5 +3994,205 @@ mod credit_baseline {
         let (v, mark) = Progress::advance(Some(500), Some(600), "credits");
         assert_eq!(v, Verdict::Healthy);
         assert_eq!(mark, Some(600));
+    }
+}
+
+#[cfg(test)]
+mod credit_rate {
+    use super::*;
+    use crate::creditrate::{Assessment, Reading};
+    use crate::snapshot::{BlockProduction, EpochInfo, VoteAccountInfo};
+
+    const ID: &str = "MFLKSo4XDfrBf4FByx76zYM2dXSWcigag7ec2bCHTR4";
+
+    fn config() -> Config {
+        Config::parse(&format!(
+            "[[endpoints]]\nname = \"a\"\nurl = \"https://a.example\"\n\
+             [[endpoints]]\nname = \"b\"\nurl = \"https://b.example\"\n\
+             [[validators]]\nidentity = \"{ID}\"\nlabel = \"mind-main\"\n"
+        ))
+        .unwrap()
+    }
+
+    fn snapshot(name: &str, slot: u64, credits: u64, leader_slots: Option<u64>) -> Snapshot {
+        let info = VoteAccountInfo {
+            vote_pubkey: "vote".into(),
+            node_pubkey: ID.into(),
+            activated_stake: 73_000_000_000_000,
+            commission: 0,
+            last_vote: slot,
+            epoch_credits: vec![(1120, credits, credits.saturating_sub(1_000))],
+        };
+        Snapshot {
+            endpoint: name.into(),
+            version: None,
+            identity: None,
+            epoch_info: Some(EpochInfo {
+                absolute_slot: slot,
+                epoch: 1120,
+                slot_index: 1,
+                slots_in_epoch: 432_000,
+            }),
+            validators: HashMap::from([(ID.to_string(), ValidatorObservation::Voting(info))]),
+            vote_rent_lamports: None,
+            vote_states: HashMap::new(),
+            vote_income: HashMap::new(),
+            vault_invoices: HashMap::new(),
+            jpool: HashMap::new(),
+            pools_refused: false,
+            block_production: leader_slots
+                .map(|l| (ID.to_string(), BlockProduction { leader_slots: l, blocks_produced: l }))
+                .into_iter()
+                .collect(),
+            cluster_stake: None,
+            transient_errors: vec![],
+            config_errors: vec![],
+        }
+    }
+
+    fn verdict_of<'a>(out: &'a [CheckOutcome], id: &str) -> &'a Verdict {
+        &out.iter().find(|o| o.id == id).unwrap_or_else(|| panic!("no {id}")).verdict
+    }
+
+    /// The endpoint that has seen more credits is the one read, and the slot
+    /// is its own, not the highest slot any endpoint reported.
+    #[test]
+    fn credits_and_slot_are_read_from_the_same_endpoint() {
+        let snaps = vec![
+            snapshot("a", 480_000_300, 9_000_000, Some(8)),
+            snapshot("b", 480_000_310, 8_999_000, None),
+        ];
+        let r = credit_reading(&snaps, &HashMap::new(), ID).unwrap();
+        assert_eq!(
+            r,
+            Reading {
+                slot: 480_000_300,
+                credits: 9_000_000,
+                stake_lamports: 73_000_000_000_000,
+                leader_slots: Some(8),
+            }
+        );
+    }
+
+    #[test]
+    fn a_stale_endpoint_is_not_read() {
+        let snaps = vec![snapshot("a", 480_000_300, 9_000_000, None)];
+        let stale = HashMap::from([("a".to_string(), 5_000)]);
+        assert_eq!(credit_reading(&snaps, &stale, ID), None);
+    }
+
+    /// mind-main on 2026-12-20: 35% down. Past the paging threshold, so the
+    /// page is the only alert; the warning band stays quiet beside it.
+    #[test]
+    fn a_drop_past_the_paging_threshold_is_the_critical_check_alone() {
+        let c = config();
+        let out = credit_rate_outcomes(
+            "mind-main",
+            &c.checks.vote_credit_rate,
+            Assessment::Measured { recent: 0.1072, baseline: 0.165, drop_percent: 35.0 },
+        );
+        let Verdict::Unhealthy(detail) = verdict_of(&out, "vote_credit_rate_critical:mind-main") else {
+            panic!("the critical band must fire");
+        };
+        assert!(detail.contains("35% fewer vote credits"), "{detail}");
+        assert!(detail.contains("0.1072") && detail.contains("0.1650"), "{detail}");
+        assert_eq!(verdict_of(&out, "vote_credit_rate_warn:mind-main"), &Verdict::Healthy);
+        let critical = out.iter().find(|o| o.id.starts_with("vote_credit_rate_critical")).unwrap();
+        let warn = out.iter().find(|o| o.id.starts_with("vote_credit_rate_warn")).unwrap();
+        assert_eq!(critical.cfg.severity, Severity::Page);
+        assert_eq!(warn.cfg.severity, Severity::Notify);
+    }
+
+    #[test]
+    fn a_smaller_drop_is_the_warning_alone() {
+        let c = config();
+        let out = credit_rate_outcomes(
+            "mind-main",
+            &c.checks.vote_credit_rate,
+            Assessment::Measured { recent: 0.125, baseline: 0.165, drop_percent: 24.0 },
+        );
+        assert_eq!(verdict_of(&out, "vote_credit_rate_critical:mind-main"), &Verdict::Healthy);
+        assert!(matches!(verdict_of(&out, "vote_credit_rate_warn:mind-main"), Verdict::Unhealthy(_)));
+    }
+
+    /// 2026-12-14: the whole cluster earned up to 18% less for half an hour.
+    /// That is not this validator's news, and the default must not report it.
+    #[test]
+    fn a_dip_the_size_of_a_cluster_wide_one_is_healthy_by_default() {
+        let c = config();
+        let out = credit_rate_outcomes(
+            "mind-main",
+            &c.checks.vote_credit_rate,
+            Assessment::Measured { recent: 0.1353, baseline: 0.165, drop_percent: 18.0 },
+        );
+        assert!(out.iter().all(|o| o.verdict == Verdict::Healthy), "{out:?}");
+    }
+
+    #[test]
+    fn earning_more_than_the_baseline_is_healthy() {
+        let c = config();
+        let out = credit_rate_outcomes(
+            "mind-main",
+            &c.checks.vote_credit_rate,
+            Assessment::Measured { recent: 0.18, baseline: 0.165, drop_percent: -9.0 },
+        );
+        assert!(out.iter().all(|o| o.verdict == Verdict::Healthy), "{out:?}");
+    }
+
+    /// A fresh install has no baseline for 45 minutes. That is warm-up, and
+    /// must not trip the "cannot be evaluated" alarm.
+    #[test]
+    fn building_the_baseline_is_warm_up_not_starvation() {
+        let c = config();
+        let out = credit_rate_outcomes(
+            "mind-main",
+            &c.checks.vote_credit_rate,
+            Assessment::Warming { have: 2, need: 6 },
+        );
+        assert_eq!(out.len(), 2);
+        for o in &out {
+            assert!(matches!(o.verdict, Verdict::Unknown(_)), "{o:?}");
+            assert!(o.warming_up, "{o:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_to_measure_is_healthy_and_left_to_the_other_checks() {
+        let c = config();
+        let out = credit_rate_outcomes("mind-main", &c.checks.vote_credit_rate, Assessment::Idle);
+        assert!(out.iter().all(|o| o.verdict == Verdict::Healthy && !o.warming_up), "{out:?}");
+    }
+
+    #[test]
+    fn evaluate_reports_both_bands_and_keeps_history_per_validator() {
+        let c = config();
+        let mut progress = Progress::default();
+        let snaps = vec![snapshot("a", 480_000_300, 9_000_000, Some(0))];
+        let out = evaluate(&snaps, &c, &mut progress);
+        for id in ["vote_credit_rate_critical:mind-main", "vote_credit_rate_warn:mind-main"] {
+            assert!(matches!(verdict_of(&out, id), Verdict::Unknown(_)), "{id}");
+            assert!(still_configured(id, &c), "{id}");
+        }
+        assert!(progress.export_credit_rates().contains_key(ID));
+        assert_eq!(progress.credit_rates().get(ID), Some(&(None, None)));
+    }
+
+    #[test]
+    fn disabled_it_reports_nothing() {
+        let mut c = config();
+        c.checks.vote_credit_rate.base.enabled = false;
+        let snaps = vec![snapshot("a", 480_000_300, 9_000_000, Some(0))];
+        let out = evaluate(&snaps, &c, &mut Progress::default());
+        assert!(!out.iter().any(|o| o.id.starts_with("vote_credit_rate")), "{out:?}");
+        assert!(!still_configured("vote_credit_rate_warn:mind-main", &c));
+    }
+
+    #[test]
+    fn a_cluster_restart_forgets_the_rate_history() {
+        let c = config();
+        let mut progress = Progress::default();
+        evaluate(&[snapshot("a", 480_000_300, 9_000_000, Some(0))], &c, &mut progress);
+        progress.rebaseline_after_cluster_restart();
+        assert!(progress.export_credit_rates().is_empty());
     }
 }

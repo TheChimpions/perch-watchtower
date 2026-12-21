@@ -971,6 +971,7 @@ async fn run_cycle(
         gossip: rt.gossip.nodes(),
         alerting,
         jpool_security_sol_per_1000: config.checks.jpool_bond.security_sol_per_1000,
+        credit_rates: &rt.progress.credit_rates(),
         snapshots: &snapshots,
         host_snapshots: &host_snapshots,
         firedancer_snapshots: &firedancer_snapshots,

@@ -62,7 +62,7 @@ journalctl -u perch -f
 ```
 
 ```
-INFO perch 1.6.1 (…) starting: 3 endpoint(s), 1 validator(s), 60s interval
+INFO perch 1.7.0 (…) starting: 3 endpoint(s), 1 validator(s), 60s interval
 INFO sandbox: root=read-only home=hidden proc=private capabilities=none seccomp=on
 INFO cycle complete: 3/3 endpoint(s) usable, ... visibility ok, 0 check(s) firing
 ```
@@ -100,6 +100,7 @@ Report vulnerabilities privately through the repository's Security tab.
 | `vote_delinquent`                   | page          | 60s            | strict on purpose; corroboration does the filtering                        |
 | `vote_lag`                          | page          | 3m             | last vote slots behind the cluster tip                                     |
 | `vote_stalled`                      | page          | 5m             | credits not advancing: catches voting-but-not-landing                      |
+| `vote_credit_rate`                  | notify / page | 10m            | credits earned per staked SOL fall against its own baseline: votes landing late |
 | `skip_rate`                         | notify / page | 20m            | leader slots assigned vs blocks produced                                   |
 | `vote_admission`                    | notify / page | 10m            | Alpenglow: BLS key and VAT balance for the next epoch boundary             |
 | `commission_changed`                | page          | immediate      | an unexpected change is a hijacked-identity signal                         |

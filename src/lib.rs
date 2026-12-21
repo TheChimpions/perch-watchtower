@@ -6,6 +6,7 @@ pub mod advisory;
 pub mod alpenglow;
 pub mod checks;
 pub mod config;
+pub mod creditrate;
 pub mod diagnose;
 pub mod enrich;
 pub mod fillrate;

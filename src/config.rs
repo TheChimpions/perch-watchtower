@@ -919,6 +919,68 @@ fn default_min_leader_slots() -> u64 {
     40
 }
 
+/// Vote credits earned per slot per staked SOL, against the validator's own
+/// baseline. See `creditrate`.
+#[derive(Debug, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct VoteCreditRateCheckConfig {
+    /// `severity` here is the paging band. The warning band is always `notify`.
+    #[serde(flatten)]
+    pub base: CheckConfig,
+    /// Telegram when the rate is this far below the baseline...
+    #[serde(default = "default_credit_warn_drop")]
+    pub warn_drop_percent: f64,
+    /// ...PagerDuty when it is this far below.
+    #[serde(default = "default_credit_page_drop")]
+    pub page_drop_percent: f64,
+    /// The recent rate is the median over this long. Shorter reacts sooner and
+    /// is noisier; it must hold several cycles.
+    #[serde(with = "humantime_serde", default = "default_credit_window")]
+    pub window: Duration,
+    /// The baseline is the median over this long before the window.
+    #[serde(with = "humantime_serde", default = "default_credit_baseline")]
+    pub baseline: Duration,
+    /// A drop that has been reported for this long is accepted as the new
+    /// normal, so a lasting change in what the cluster pays cannot alert for
+    /// ever. Zero never accepts one.
+    #[serde(with = "humantime_serde", default = "default_credit_rebaseline")]
+    pub rebaseline_after: Duration,
+}
+
+fn default_credit_warn_drop() -> f64 {
+    20.0
+}
+fn default_credit_page_drop() -> f64 {
+    30.0
+}
+fn default_credit_window() -> Duration {
+    d(15 * 60)
+}
+fn default_credit_baseline() -> Duration {
+    d(6 * 3600)
+}
+fn default_credit_rebaseline() -> Duration {
+    d(24 * 3600)
+}
+
+fn default_vote_credit_rate() -> VoteCreditRateCheckConfig {
+    VoteCreditRateCheckConfig {
+        // The median takes half the window to move, so this fires about
+        // twenty minutes into a drop. A slow rate costs rewards, not the
+        // validator; repeating it every half hour through a long one is noise.
+        base: CheckConfig {
+            clear_after: 3,
+            renotify_after: d(2 * 3600),
+            ..CheckConfig::new(d(10 * 60), Severity::Page)
+        },
+        warn_drop_percent: default_credit_warn_drop(),
+        page_drop_percent: default_credit_page_drop(),
+        window: default_credit_window(),
+        baseline: default_credit_baseline(),
+        rebaseline_after: default_credit_rebaseline(),
+    }
+}
+
 #[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct DiskSpaceCheckConfig {
@@ -1017,6 +1079,8 @@ pub struct Checks {
     pub vote_lag: LagCheckConfig,
     #[serde(default = "default_vote_stalled")]
     pub vote_stalled: CheckConfig,
+    #[serde(default = "default_vote_credit_rate")]
+    pub vote_credit_rate: VoteCreditRateCheckConfig,
     #[serde(default = "default_vote_admission")]
     pub vote_admission: VoteAdmissionCheckConfig,
     #[serde(default = "default_commission")]
@@ -1481,6 +1545,7 @@ impl Default for Checks {
             vote_account_missing: default_missing(),
             vote_lag: default_vote_lag(),
             vote_stalled: default_vote_stalled(),
+            vote_credit_rate: default_vote_credit_rate(),
             vote_admission: default_vote_admission(),
             commission_changed: default_commission(),
             sfdp_version: default_sfdp_version(),
@@ -1940,6 +2005,24 @@ impl Config {
             );
         }
 
+        let cr = &self.checks.vote_credit_rate;
+        if !(cr.warn_drop_percent > 0.0 && cr.warn_drop_percent < 100.0) {
+            bail!("checks.vote_credit_rate.warn_drop_percent must be between 0 and 100");
+        }
+        if cr.page_drop_percent < cr.warn_drop_percent || cr.page_drop_percent > 100.0 {
+            bail!("checks.vote_credit_rate.page_drop_percent must be >= warn_drop_percent and <= 100");
+        }
+        let cycles = crate::creditrate::MIN_RECENT_SAMPLES as u32;
+        if cr.base.enabled && cr.window < self.watchtower.interval * cycles {
+            bail!(
+                "checks.vote_credit_rate.window must be at least {cycles} times watchtower.interval; \
+                 a median over fewer cycles is noise"
+            );
+        }
+        if cr.baseline < cr.window {
+            bail!("checks.vote_credit_rate.baseline must be >= window");
+        }
+
         let ds = &self.checks.disk_space;
         if ds.page_free_gb > ds.warn_free_gb {
             bail!("checks.disk_space.page_free_gb must be <= warn_free_gb");
@@ -2344,6 +2427,55 @@ identity = "GdnSLrSSVBmCSxCC6Vy3KwkRRLAXhsFpqNHnHHTHHHvv"
              warn_free_gb=100.0\npage_free_gb=40.0\nmax_floor_percent=150.0\n"
         );
         assert!(Config::parse(&src).is_err());
+    }
+
+    #[test]
+    fn the_credit_rate_check_is_on_by_default() {
+        let c = Config::parse(MINIMAL).unwrap();
+        let cr = &c.checks.vote_credit_rate;
+        assert!(cr.base.enabled);
+        assert_eq!((cr.warn_drop_percent, cr.page_drop_percent), (20.0, 30.0));
+        assert_eq!((cr.window, cr.baseline, cr.rebaseline_after), (d(900), d(6 * 3600), d(24 * 3600)));
+    }
+
+    #[test]
+    fn a_credit_rate_section_needs_only_what_it_changes() {
+        let src = format!(
+            "{MINIMAL}\n[checks.vote_credit_rate]\npending_for=\"5m\"\nseverity=\"notify\"\n\
+             warn_drop_percent=15\n"
+        );
+        let c = Config::parse(&src).unwrap();
+        let cr = &c.checks.vote_credit_rate;
+        assert_eq!((cr.warn_drop_percent, cr.page_drop_percent), (15.0, 30.0));
+        assert_eq!(cr.base.severity, Severity::Notify);
+    }
+
+    #[test]
+    fn rejects_credit_rate_thresholds_that_cannot_work() {
+        for bad in [
+            // The page would fire before the warning.
+            "warn_drop_percent=40\npage_drop_percent=30\n",
+            "warn_drop_percent=0\n",
+            "page_drop_percent=120\n",
+            // Two cycles at the default interval: a median of two is noise.
+            "window=\"2m\"\n",
+            "window=\"1h\"\nbaseline=\"30m\"\n",
+        ] {
+            let src = format!(
+                "{MINIMAL}\n[checks.vote_credit_rate]\npending_for=\"10m\"\nseverity=\"page\"\n{bad}"
+            );
+            assert!(Config::parse(&src).is_err(), "should reject: {bad}");
+        }
+    }
+
+    /// Switched off, its window is not held against the interval.
+    #[test]
+    fn a_disabled_credit_rate_check_does_not_constrain_the_interval() {
+        let src = format!(
+            "{MINIMAL}\n[checks.vote_credit_rate]\nenabled=false\npending_for=\"10m\"\n\
+             severity=\"page\"\nwindow=\"2m\"\n"
+        );
+        assert!(Config::parse(&src).is_ok());
     }
 
     #[test]

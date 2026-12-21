@@ -26,6 +26,7 @@ V = I + ', validator=~"$validator"'
 VOTE_LAG_SLOTS = 200
 ENDPOINT_LAG_SLOTS = 300
 SKIP_WARN, SKIP_PAGE = 20, 45
+CREDIT_WARN, CREDIT_PAGE = 20, 30
 FILL_WARN_S, FILL_PAGE_S = 24 * 3600, 6 * 3600
 INODE_WARN, INODE_PAGE = 85, 95
 FD_ACCOUNTS_WARN, FD_ACCOUNTS_PAGE = 97, 99
@@ -350,6 +351,16 @@ L.add(timeseries(
     unit="percent", min_=0, thresholds=steps((None, GREEN), (SKIP_WARN, ORANGE), (SKIP_PAGE, RED)),
     threshold_style="dashed",
 ), 12, 8)
+L.add(timeseries(
+    "Vote credit rate below baseline",
+    f"How far the credits a validator earns per slot per staked SOL, outside its own leader slots, are below "
+    f"its own baseline from the hours before. A validator whose votes arrive late shows here while its vote "
+    f"distance still looks fine. Default limits: {CREDIT_WARN}% notifies, {CREDIT_PAGE}% pages.",
+    [target(f'100 * (1 - max by (validator) (perch_validator_credit_rate{{{V}}}) '
+            f'/ max by (validator) (perch_validator_credit_rate_baseline{{{V}}}))', "{{validator}}")],
+    unit="percent", decimals=1,
+    thresholds=steps((None, GREEN), (CREDIT_WARN, ORANGE), (CREDIT_PAGE, RED)), threshold_style="dashed",
+), 24, 8, empty="Needs 45 minutes of history")
 L.add(table(
     "Leader slots this epoch",
     "Assigned leader slots and blocks produced so far this epoch.",

@@ -18,7 +18,7 @@
 //! metrics URLs with passwords in the query string -- and alerts go to Telegram.
 
 use crate::config::DiagnoseConfig;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::{
     collections::HashMap,
     fs::File,
@@ -91,22 +91,20 @@ const SIGNATURES: &[Signature] = &[
 pub struct LogFinding {
     pub cause: &'static str,
     pub count: u64,
-    pub first: DateTime<Utc>,
-    pub last: DateTime<Utc>,
+    pub first: Timestamp,
+    pub last: Timestamp,
 }
 
 /// Agave writes `[2026-09-30T06:07:11.261801371Z WARN  target] message`.
 /// Continuation lines (a multi-line panic, a debug dump) carry no timestamp.
-pub(crate) fn line_time(line: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn line_time(line: &str) -> Option<Timestamp> {
     let rest = line.strip_prefix('[')?;
     let stamp = rest.split(' ').next()?;
-    DateTime::parse_from_rfc3339(stamp)
-        .ok()
-        .map(|t| t.with_timezone(&Utc))
+    stamp.parse::<jiff::Timestamp>().ok()
 }
 
 /// Timestamp of the first stamped line at or after `offset`.
-fn first_time_from(file: &mut File, offset: u64) -> Option<DateTime<Utc>> {
+fn first_time_from(file: &mut File, offset: u64) -> Option<Timestamp> {
     file.seek(SeekFrom::Start(offset)).ok()?;
     let mut reader = BufReader::new(file.take(64 * 1024));
     let mut buf = Vec::new();
@@ -128,7 +126,7 @@ fn first_time_from(file: &mut File, offset: u64) -> Option<DateTime<Utc>> {
 /// Byte offset of roughly the first line written at or after `since`, found by
 /// bisection so a multi-gigabyte log costs a few dozen small reads, not a scan.
 /// Never further back than `max_bytes` from the end.
-pub(crate) fn offset_for(file: &mut File, len: u64, since: DateTime<Utc>, max_bytes: u64) -> u64 {
+pub(crate) fn offset_for(file: &mut File, len: u64, since: Timestamp, max_bytes: u64) -> u64 {
     let mut lo = len.saturating_sub(max_bytes);
     let mut hi = len;
     while hi - lo > 64 * 1024 {
@@ -144,7 +142,7 @@ pub(crate) fn offset_for(file: &mut File, len: u64, since: DateTime<Utc>, max_by
 /// Match the log's recent history against [`SIGNATURES`].
 pub fn scan_log(
     path: &Path,
-    since: DateTime<Utc>,
+    since: Timestamp,
     max_bytes: u64,
 ) -> std::io::Result<Vec<LogFinding>> {
     let mut file = File::open(path)?;
@@ -155,7 +153,7 @@ pub fn scan_log(
 
     let mut found: Vec<Option<LogFinding>> = vec![None; SIGNATURES.len()];
     let mut buf = Vec::new();
-    let mut current: Option<DateTime<Utc>> = None;
+    let mut current: Option<Timestamp> = None;
     if start > 0 {
         reader.read_until(b'\n', &mut buf)?;
     }
@@ -269,11 +267,11 @@ impl LinkWatch {
     }
 }
 
-fn hhmm(t: DateTime<Utc>) -> String {
-    t.format("%H:%M").to_string()
+fn hhmm(t: Timestamp) -> String {
+    t.strftime("%H:%M").to_string()
 }
 
-fn span(first: DateTime<Utc>, last: DateTime<Utc>) -> String {
+fn span(first: Timestamp, last: Timestamp) -> String {
     if hhmm(first) == hhmm(last) {
         hhmm(first)
     } else {
@@ -291,7 +289,8 @@ pub fn render(
 ) -> Option<String> {
     let mut lines = Vec::new();
     for f in flaps {
-        let when = DateTime::from_timestamp(f.last_unix as i64, 0)
+        let when = Timestamp::from_second(f.last_unix as i64)
+            .ok()
             .map(hhmm)
             .unwrap_or_default();
         lines.push(format!(
@@ -313,7 +312,7 @@ pub fn render(
     lines.truncate(max.max(1));
     Some(format!(
         "Likely causes (this box, last {}):\n{}",
-        humantime::format_duration(lookback),
+        crate::duration::format(lookback),
         lines
             .iter()
             .map(|l| format!("- {l}"))
@@ -378,7 +377,7 @@ impl Diagnoser {
         let logs = match self.cfg.log.clone() {
             None => Vec::new(),
             Some(path) => {
-                let since = DateTime::from_timestamp(since_unix as i64, 0).unwrap_or_default();
+                let since = Timestamp::from_second(since_unix as i64).unwrap_or_default();
                 let max_bytes = self.cfg.max_scan_mb.saturating_mul(1 << 20);
                 let scanned =
                     tokio::task::spawn_blocking(move || scan_log(&path, since, max_bytes)).await;
@@ -407,8 +406,8 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    fn t(s: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    fn t(s: &str) -> Timestamp {
+        s.parse::<jiff::Timestamp>().unwrap()
     }
 
     fn write_log(name: &str, lines: &[String]) -> PathBuf {
@@ -516,7 +515,7 @@ mod tests {
 
     #[test]
     fn a_missing_log_is_an_error_not_a_clean_bill_of_health() {
-        assert!(scan_log(Path::new("/nonexistent/perch.log"), Utc::now(), 1 << 20).is_err());
+        assert!(scan_log(Path::new("/nonexistent/perch.log"), Timestamp::now(), 1 << 20).is_err());
     }
 
     fn fake_sysfs(ifaces: &[(&str, u64, bool)]) -> PathBuf {

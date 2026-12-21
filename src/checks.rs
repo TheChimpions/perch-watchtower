@@ -223,7 +223,7 @@ fn credit_rate_outcomes(
     assessment: crate::creditrate::Assessment,
 ) -> Vec<CheckOutcome> {
     use crate::creditrate::Assessment;
-    let window = humantime::format_duration(cr.window);
+    let window = crate::duration::format(cr.window);
     [
         ("critical", cr.page_drop_percent, None, cr.base.severity),
         ("warn", cr.warn_drop_percent, Some(cr.page_drop_percent), Severity::Notify),
@@ -1655,7 +1655,7 @@ pub fn evaluate_firedancer(
                 match m.boot_time_unix.filter(|b| *b <= now_unix) {
                     Some(boot) => format!(
                         "still catching up, {} after it started",
-                        humantime::format_duration(Duration::from_secs((now_unix - boot) / 60 * 60))
+                        crate::duration::format(Duration::from_secs((now_unix - boot) / 60 * 60))
                     ),
                     None => "still catching up after a start".to_string(),
                 }
@@ -1746,7 +1746,7 @@ pub fn evaluate_firedancer(
                     .iter()
                     .take(5)
                     .map(|(name, behind)| {
-                        format!("{name} ({})", humantime::format_duration(Duration::from_secs(behind.as_secs())))
+                        format!("{name} ({})", crate::duration::format(Duration::from_secs(behind.as_secs())))
                     })
                     .collect();
                 let more = match stalled.len() - shown.len() {
@@ -1826,8 +1826,8 @@ fn fill_verdict(
     match projection {
         Projection::Insufficient { have, need } => Verdict::unknown(format!(
             "only {} of history, need {}",
-            humantime::format_duration(Duration::from_secs(have.as_secs())),
-            humantime::format_duration(Duration::from_secs(need.as_secs()))
+            crate::duration::format(Duration::from_secs(have.as_secs())),
+            crate::duration::format(Duration::from_secs(need.as_secs()))
         )),
         Projection::NotFilling => Verdict::Healthy,
         Projection::Filling {
@@ -1840,7 +1840,7 @@ fn fill_verdict(
                 Verdict::unhealthy(format!(
                     "{where_} has {avail_gb:.1} GB free and is filling at {}; projected full in {}",
                     rate_per_hour(*bytes_per_sec),
-                    humantime::format_duration(Duration::from_secs(time_to_full.as_secs()))
+                    crate::duration::format(Duration::from_secs(time_to_full.as_secs()))
                 ))
             } else {
                 Verdict::Healthy

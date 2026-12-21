@@ -51,7 +51,7 @@ fn esc(s: &str) -> String {
 }
 
 fn dur(d: Duration) -> String {
-    humantime::format_duration(Duration::from_secs(d.as_secs())).to_string()
+    crate::duration::format(Duration::from_secs(d.as_secs())).to_string()
 }
 
 const CSS: &str = r#"

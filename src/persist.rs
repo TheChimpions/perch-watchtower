@@ -247,7 +247,7 @@ pub fn load(
     info!(
         "restored {} check state(s) after {} of downtime; {firing} still firing",
         states.len(),
-        humantime::format_duration(Duration::from_secs(downtime.as_secs()))
+        crate::duration::format(Duration::from_secs(downtime.as_secs()))
     );
 
     Restored {

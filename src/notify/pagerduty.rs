@@ -60,7 +60,7 @@ impl PagerDuty {
             &self.routing_key,
             summary,
             source,
-            &chrono::Utc::now().to_rfc3339(),
+            &jiff::Timestamp::now().to_string(),
         );
         with_retries(4, || {
             let client = self.client.clone();

@@ -20,7 +20,7 @@
 //! fork, and the restart would look like an hour-long stall.
 
 use crate::state::ClusterPhase;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::{
     collections::HashMap,
     fs::File,
@@ -75,10 +75,10 @@ pub enum Local {
 /// The supermajority lines last seen in the validator log.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WaitLog {
-    pub waiting_at: Option<DateTime<Utc>>,
+    pub waiting_at: Option<Timestamp>,
     pub wait_slot: Option<u64>,
     pub gossip_percent: Option<f64>,
-    pub reached_at: Option<DateTime<Utc>>,
+    pub reached_at: Option<Timestamp>,
     pub reached_percent: Option<f64>,
 }
 
@@ -104,7 +104,7 @@ impl WaitLog {
     /// 61.234% of active stake visible in gossip
     /// Supermajority reached, 81% active stake detected, starting up now.
     /// ```
-    pub fn apply(&mut self, at: DateTime<Utc>, line: &str) {
+    pub fn apply(&mut self, at: Timestamp, line: &str) {
         let m = message(line);
         if m.contains("% of activated stake at slot") && m.contains("to be in gossip") {
             self.waiting_at = Some(at);
@@ -120,8 +120,8 @@ impl WaitLog {
         }
     }
 
-    pub fn local(&self, now: DateTime<Utc>) -> Local {
-        let age = |t: DateTime<Utc>| (now - t).num_seconds();
+    pub fn local(&self, now: Timestamp) -> Local {
+        let age = |t: Timestamp| now.duration_since(t).as_secs();
         if let Some(r) = self.reached_at {
             if self.waiting_at.is_none_or(|w| r >= w) && age(r) <= REACHED_FRESH_SECS {
                 return Local::Reached { percent: self.reached_percent };
@@ -166,7 +166,7 @@ impl LogTail {
         &self.path
     }
 
-    pub fn poll(&mut self, now: DateTime<Utc>) -> std::io::Result<()> {
+    pub fn poll(&mut self, now: Timestamp) -> std::io::Result<()> {
         let mut file = File::open(&self.path)?;
         let len = file.metadata()?.len();
         let start = match self.offset {
@@ -176,7 +176,7 @@ impl LogTail {
             None => crate::diagnose::offset_for(
                 &mut file,
                 len,
-                now - chrono::Duration::seconds(FIRST_READ_LOOKBACK_SECS),
+                now - jiff::SignedDuration::from_secs(FIRST_READ_LOOKBACK_SECS),
                 MAX_READ_BYTES,
             ),
         };
@@ -341,8 +341,8 @@ mod tests {
         pairs.iter().map(|(n, s)| (n.to_string(), *s)).collect()
     }
 
-    fn t(s: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    fn t(s: &str) -> Timestamp {
+        s.parse::<jiff::Timestamp>().unwrap()
     }
 
     fn waiting() -> Local {
@@ -615,6 +615,6 @@ mod tests {
     #[test]
     fn a_missing_log_is_an_error() {
         let mut tail = LogTail::new("/nonexistent/perch/validator.log");
-        assert!(tail.poll(Utc::now()).is_err());
+        assert!(tail.poll(Timestamp::now()).is_err());
     }
 }

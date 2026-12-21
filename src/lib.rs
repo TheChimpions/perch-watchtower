@@ -8,6 +8,7 @@ pub mod checks;
 pub mod config;
 pub mod creditrate;
 pub mod diagnose;
+pub mod duration;
 pub mod enrich;
 pub mod fillrate;
 pub mod firedancer;

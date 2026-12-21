@@ -130,7 +130,7 @@ pub struct ContextConfig {
     /// listing per alert burst, and nothing at all when things are quiet.
     #[serde(default = "yes")]
     pub enabled: bool,
-    #[serde(with = "humantime_serde", default = "default_context_ttl")]
+    #[serde(with = "crate::duration", default = "default_context_ttl")]
     pub cache_for: Duration,
 }
 
@@ -160,7 +160,7 @@ pub struct DiagnoseConfig {
     #[serde(default)]
     pub log: Option<PathBuf>,
     /// How far back to look. Widened automatically to cover a longer incident.
-    #[serde(with = "humantime_serde", default = "default_diagnose_lookback")]
+    #[serde(with = "crate::duration", default = "default_diagnose_lookback")]
     pub lookback: Duration,
     /// Cap on how much of the log tail a single diagnosis may read.
     #[serde(default = "default_diagnose_max_scan_mb")]
@@ -203,11 +203,11 @@ pub struct Watchtower {
     /// Prefixed to every notification so you can tell fleets apart.
     #[serde(default = "default_name")]
     pub name: String,
-    #[serde(with = "humantime_serde", default = "default_interval")]
+    #[serde(with = "crate::duration", default = "default_interval")]
     pub interval: Duration,
     /// Periodic Telegram digest of per-endpoint reliability, so you can see
     /// which provider is generating the noise instead of guessing. Zero disables.
-    #[serde(with = "humantime_serde", default = "default_endpoint_report")]
+    #[serde(with = "crate::duration", default = "default_endpoint_report")]
     pub endpoint_report_interval: Duration,
     /// Pin the cluster: "mainnet-beta", "testnet", "devnet", or a raw genesis
     /// hash. Checked against every endpoint at startup.
@@ -354,7 +354,7 @@ impl Default for Watchtower {
 pub struct EndpointConfig {
     pub name: String,
     pub url: String,
-    #[serde(with = "humantime_serde", default = "default_timeout")]
+    #[serde(with = "crate::duration", default = "default_timeout")]
     pub timeout: Duration,
     /// Retries *within* one cycle. Most transient blips die here and are never
     /// seen by the alerting logic at all.
@@ -393,7 +393,7 @@ pub struct HostConfig {
     /// instead of two describing the same event.
     #[serde(default)]
     pub validator: Option<String>,
-    #[serde(with = "humantime_serde", default = "default_host_timeout")]
+    #[serde(with = "crate::duration", default = "default_host_timeout")]
     pub timeout: Duration,
     #[serde(default = "default_host_attempts")]
     pub attempts: u32,
@@ -631,13 +631,13 @@ pub struct Peering {
     pub alerting: Alerting,
     /// A peer that has not completed a cycle within this long is not live, even
     /// if its port still answers.
-    #[serde(with = "humantime_serde", default = "default_stale_after")]
+    #[serde(with = "crate::duration", default = "default_stale_after")]
     pub stale_after: Duration,
     /// How long a higher-priority peer must be down before this instance takes
     /// over alerting. Stops a brief blip from causing a handoff.
-    #[serde(with = "humantime_serde", default = "default_takeover_after")]
+    #[serde(with = "crate::duration", default = "default_takeover_after")]
     pub takeover_after: Duration,
-    #[serde(with = "humantime_serde", default = "default_peer_timeout")]
+    #[serde(with = "crate::duration", default = "default_peer_timeout")]
     pub timeout: Duration,
 }
 
@@ -742,12 +742,12 @@ impl Default for Quorum {
 pub struct Blindness {
     /// Being unable to see the network is itself worth knowing about -- quietly
     /// at first...
-    #[serde(with = "humantime_serde", default = "default_blind_notify")]
+    #[serde(with = "crate::duration", default = "default_blind_notify")]
     pub notify_after: Duration,
     /// ...and eventually worth waking up for, because sustained total blindness
     /// could be hiding a real outage. Long enough that ordinary provider
     /// flakiness never reaches it.
-    #[serde(with = "humantime_serde", default = "default_blind_page")]
+    #[serde(with = "crate::duration", default = "default_blind_page")]
     pub page_after: Duration,
 }
 
@@ -827,14 +827,14 @@ pub struct CheckConfig {
     /// The check must stay confirmed-unhealthy continuously for this long before
     /// it fires. This is wall-clock, not a cycle count, so it keeps its meaning
     /// if the interval changes or cycles are skipped while blind.
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub pending_for: Duration,
     /// Consecutive confirmed-healthy cycles required to resolve. >1 damps flapping.
     #[serde(default = "default_clear_after")]
     pub clear_after: u32,
     pub severity: Severity,
     /// Suppress re-firing the same alert more often than this.
-    #[serde(with = "humantime_serde", default = "default_renotify")]
+    #[serde(with = "crate::duration", default = "default_renotify")]
     pub renotify_after: Duration,
 }
 
@@ -935,15 +935,15 @@ pub struct VoteCreditRateCheckConfig {
     pub page_drop_percent: f64,
     /// The recent rate is the median over this long. Shorter reacts sooner and
     /// is noisier; it must hold several cycles.
-    #[serde(with = "humantime_serde", default = "default_credit_window")]
+    #[serde(with = "crate::duration", default = "default_credit_window")]
     pub window: Duration,
     /// The baseline is the median over this long before the window.
-    #[serde(with = "humantime_serde", default = "default_credit_baseline")]
+    #[serde(with = "crate::duration", default = "default_credit_baseline")]
     pub baseline: Duration,
     /// A drop that has been reported for this long is accepted as the new
     /// normal, so a lasting change in what the cluster pays cannot alert for
     /// ever. Zero never accepts one.
-    #[serde(with = "humantime_serde", default = "default_credit_rebaseline")]
+    #[serde(with = "crate::duration", default = "default_credit_rebaseline")]
     pub rebaseline_after: Duration,
 }
 
@@ -1018,23 +1018,23 @@ pub struct DiskFillCheckConfig {
     #[serde(flatten)]
     pub base: CheckConfig,
     /// Telegram when projected to fill within this long...
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub warn_within: Duration,
     /// ...PagerDuty within this.
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub page_within: Duration,
     /// Refuse to project from less history than this. Free space on a validator
     /// is a sawtooth, and a short window would routinely predict the disk
     /// filling in minutes.
-    #[serde(with = "humantime_serde", default = "default_min_history")]
+    #[serde(with = "crate::duration", default = "default_min_history")]
     pub min_history: Duration,
     #[serde(default = "default_min_samples")]
     pub min_samples: usize,
     /// How far back the slope is fitted over.
-    #[serde(with = "humantime_serde", default = "default_fill_window")]
+    #[serde(with = "crate::duration", default = "default_fill_window")]
     pub window: Duration,
     /// History is thinned to at most one sample per this interval.
-    #[serde(with = "humantime_serde", default = "default_sample_every")]
+    #[serde(with = "crate::duration", default = "default_sample_every")]
     pub sample_every: Duration,
 }
 
@@ -1173,7 +1173,7 @@ pub struct FiredancerTileCheckConfig {
     pub base: CheckConfig,
     /// How far a running tile's heartbeat may trail the freshest one on the
     /// same page before the tile counts as stalled.
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::duration")]
     pub stale_after: Duration,
 }
 
@@ -1354,7 +1354,7 @@ pub struct SfdpCheckConfig {
     pub base: CheckConfig,
     /// How often to re-fetch the schedule. Once per epoch would notice a
     /// mid-epoch announcement up to two days late. Floored at 5m.
-    #[serde(with = "humantime_serde", default = "default_sfdp_poll")]
+    #[serde(with = "crate::duration", default = "default_sfdp_poll")]
     pub poll_interval: Duration,
     /// Telegram note whenever the published schedule changes, affected or not.
     /// Every box on a cluster sees the same schedule, so enable on one.
@@ -1399,7 +1399,7 @@ pub struct VaultInvoiceCheckConfig {
     pub removal_at: u32,
     /// How often each endpoint is asked. Invoices arrive once an epoch.
     /// Floored at 1m.
-    #[serde(with = "humantime_serde", default = "default_pool_poll")]
+    #[serde(with = "crate::duration", default = "default_pool_poll")]
     pub poll_interval: Duration,
 }
 
@@ -1418,7 +1418,7 @@ pub struct JpoolBondCheckConfig {
     /// Telegram when the bond's headroom over the security requirement will
     /// run out within this long, measured from its own history: claims each
     /// epoch draw it down, and growing pool stake raises the requirement.
-    #[serde(with = "humantime_serde", default = "default_jpool_warn_runway")]
+    #[serde(with = "crate::duration", default = "default_jpool_warn_runway")]
     pub warn_runway: Duration,
     /// Until there is enough history to measure that (about two days), Telegram
     /// when the bond covers the security requirement by less than this multiple.
@@ -1434,7 +1434,7 @@ pub struct JpoolBondCheckConfig {
     #[serde(default)]
     pub announce_drawdowns: bool,
     /// How often each endpoint is asked. Claims land once an epoch. Floored at 1m.
-    #[serde(with = "humantime_serde", default = "default_pool_poll")]
+    #[serde(with = "crate::duration", default = "default_pool_poll")]
     pub poll_interval: Duration,
 }
 
@@ -1595,7 +1595,7 @@ pub struct Notify {
 pub struct SelfTestConfig {
     #[serde(default = "yes")]
     pub enabled: bool,
-    #[serde(with = "humantime_serde", default = "default_self_test_interval")]
+    #[serde(with = "crate::duration", default = "default_self_test_interval")]
     pub interval: Duration,
 }
 

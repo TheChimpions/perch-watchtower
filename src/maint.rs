@@ -7,7 +7,7 @@
 
 use crate::state::{read_silence, ClusterPhase, Silence};
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::time::Duration;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -31,7 +31,7 @@ const DEFAULT_CLUSTER_RESTART_WINDOW: Duration = Duration::from_secs(12 * 3600);
 
 pub fn parse(args: &[String]) -> Result<Action> {
     let dur = |s: &str| {
-        humantime::parse_duration(s)
+        crate::duration::parse(s)
             .with_context(|| format!("{s:?} is not a duration (try 30m, 2h)"))
     };
     match args
@@ -52,10 +52,11 @@ pub fn parse(args: &[String]) -> Result<Action> {
 }
 
 /// What goes in the silence file; the format `read_silence` parses.
-pub fn contents(action: &Action, now: DateTime<Utc>) -> Option<String> {
+pub fn contents(action: &Action, now: Timestamp) -> Option<String> {
     let until = |d: &Duration| {
-        (now + chrono::Duration::from_std(*d).unwrap_or(chrono::Duration::hours(1)))
-            .format("%Y-%m-%dT%H:%M:%SZ")
+        now.checked_add(*d)
+            .unwrap_or(now + jiff::SignedDuration::from_hours(1))
+            .strftime("%Y-%m-%dT%H:%M:%SZ")
             .to_string()
     };
     match action {
@@ -84,10 +85,10 @@ pub fn silence_file_from(config: &std::path::Path) -> Result<Option<String>> {
 pub fn describe(silence: &Silence) -> String {
     match silence {
         Silence::None => "paging armed".into(),
-        Silence::Until(t) => format!("SILENCED until {}", t.format("%Y-%m-%dT%H:%M:%SZ")),
+        Silence::Until(t) => format!("SILENCED until {}", t.strftime("%Y-%m-%dT%H:%M:%SZ")),
         Silence::UntilRecovered { deadline } => format!(
             "MAINTENANCE: waiting for the validator to recover (deadline {})",
-            deadline.format("%Y-%m-%dT%H:%M:%SZ")
+            deadline.strftime("%Y-%m-%dT%H:%M:%SZ")
         ),
         Silence::ClusterRestart { deadline, phase } => format!(
             "CLUSTER RESTART: {} (deadline {})",
@@ -96,14 +97,14 @@ pub fn describe(silence: &Silence) -> String {
                 ClusterPhase::Halted => "cluster halted, waiting for it to produce blocks again",
                 ClusterPhase::Restarted => "cluster producing again, waiting for the validator to recover",
             },
-            deadline.format("%Y-%m-%dT%H:%M:%SZ")
+            deadline.strftime("%Y-%m-%dT%H:%M:%SZ")
         ),
     }
 }
 
 /// Declares or clears the window and prints the result. Returns the deadline
 /// of a window this call opened, for `confirm_with_peers`.
-pub fn run(silence_file: Option<&str>, args: &[String]) -> Result<Option<DateTime<Utc>>> {
+pub fn run(silence_file: Option<&str>, args: &[String]) -> Result<Option<Timestamp>> {
     let action = parse(args)?;
     let Some(path) = silence_file else {
         bail!(
@@ -112,7 +113,7 @@ pub fn run(silence_file: Option<&str>, args: &[String]) -> Result<Option<DateTim
              restart perch."
         );
     };
-    let now = Utc::now();
+    let now = Timestamp::now();
     match &action {
         Action::Show => {}
         Action::Off => match std::fs::remove_file(path) {
@@ -245,11 +246,11 @@ const CONFIRM_POLL: Duration = Duration::from_secs(3);
 /// machine. Declaring a window and it being known where it matters are two
 /// events; this closes the gap by not returning until the second has happened,
 /// and fails when it does not, so `perch maint restart && sudo reboot` stops.
-pub async fn confirm_with_peers(watchers: &Watchers, deadline: DateTime<Utc>, within: Duration) -> Result<()> {
+pub async fn confirm_with_peers(watchers: &Watchers, deadline: Timestamp, within: Duration) -> Result<()> {
     if watchers.peers.is_empty() {
         return Ok(());
     }
-    let deadline = deadline.timestamp().max(0) as u64;
+    let deadline = deadline.as_second().max(0) as u64;
     let me = watchers.name.as_deref();
     let mut waiting: Vec<crate::peer::Peer> = watchers
         .peers
@@ -260,7 +261,7 @@ pub async fn confirm_with_peers(watchers: &Watchers, deadline: DateTime<Utc>, wi
         "Waiting for {} to record this window, so that this machine going down is not \
          reported as a dead one (up to {}). Ctrl-C stops the wait; the window stays.",
         waiting.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "),
-        humantime::format_duration(within),
+        crate::duration::format(within),
     );
 
     let started = std::time::Instant::now();
@@ -312,7 +313,7 @@ pub async fn confirm_with_peers(watchers: &Watchers, deadline: DateTime<Utc>, wi
             bail!(
                 "the window is set here, but after {} it is not recorded by: {}. If this machine \
                  goes down now, that instance may page for it. Is perch running on this machine?",
-                humantime::format_duration(within),
+                crate::duration::format(within),
                 why.join(", ")
             );
         }
@@ -476,9 +477,7 @@ mod tests {
     /// failure this subcommand exists to prevent.
     #[test]
     fn what_is_written_is_what_the_daemon_reads() {
-        let now = DateTime::parse_from_rfc3339("2026-10-02T12:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now = "2026-10-02T12:00:00Z".parse::<jiff::Timestamp>().unwrap();
         let path = std::env::temp_dir().join(format!("perch-maint-{}", uuid::Uuid::new_v4()));
         let p = path.to_str().unwrap();
 
@@ -490,9 +489,7 @@ mod tests {
         assert_eq!(
             read_silence(Some(p), now),
             Silence::UntilRecovered {
-                deadline: DateTime::parse_from_rfc3339("2026-10-02T14:00:00Z")
-                    .unwrap()
-                    .with_timezone(&Utc)
+                deadline: "2026-10-02T14:00:00Z".parse::<jiff::Timestamp>().unwrap()
             }
         );
 
@@ -504,9 +501,7 @@ mod tests {
         assert_eq!(
             read_silence(Some(p), now),
             Silence::Until(
-                DateTime::parse_from_rfc3339("2026-10-02T12:30:00Z")
-                    .unwrap()
-                    .with_timezone(&Utc)
+                "2026-10-02T12:30:00Z".parse::<jiff::Timestamp>().unwrap()
             )
         );
 
@@ -518,9 +513,7 @@ mod tests {
         assert_eq!(
             read_silence(Some(p), now),
             Silence::ClusterRestart {
-                deadline: DateTime::parse_from_rfc3339("2026-10-02T20:00:00Z")
-                    .unwrap()
-                    .with_timezone(&Utc),
+                deadline: "2026-10-02T20:00:00Z".parse::<jiff::Timestamp>().unwrap(),
                 phase: ClusterPhase::Running,
             }
         );
@@ -611,7 +604,7 @@ perch_peer_reachable{peer=\"fox-main\"} 1
 
     #[tokio::test]
     async fn with_no_peers_there_is_nothing_to_wait_for() {
-        confirm_with_peers(&Watchers::default(), Utc::now(), Duration::from_secs(60)).await.unwrap();
+        confirm_with_peers(&Watchers::default(), Timestamp::now(), Duration::from_secs(60)).await.unwrap();
     }
 
     /// A peer that never confirms fails the command, naming the peer and what
@@ -623,7 +616,7 @@ perch_peer_reachable{peer=\"fox-main\"} 1
             // Nothing listens on port 1.
             peers: vec![("failover-hub".into(), "http://127.0.0.1:1/metrics".into())],
         };
-        let err = confirm_with_peers(&watchers, Utc::now(), Duration::ZERO).await.unwrap_err().to_string();
+        let err = confirm_with_peers(&watchers, Timestamp::now(), Duration::ZERO).await.unwrap_err().to_string();
         assert!(err.contains("not recorded by: failover-hub (unreachable"), "{err}");
         assert!(err.contains("the window is set here"), "{err}");
     }

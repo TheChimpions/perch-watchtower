@@ -1,6 +1,6 @@
 # perch configuration.
 #
-# Every duration is humantime ("30s", "4m", "2h"). Secrets may be written as
+# Every duration is a number and a unit ("30s", "4m", "2h", "1h 30m"). Secrets may be written as
 # "env:VAR_NAME" to keep this file safe to commit.
 
 [watchtower]
